@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<manifest>
+  <remote name="gh" fetch="https://github.com/" />
+
+  <!-- lt02wifi / SM-T210, LineageOS 14.1 (Android 7.1) -->
+  <project name="misanthropy81/android_device_samsung_lt02wifi" path="device/samsung/lt02wifi" remote="gh" revision="cm-14.1" />
+  <project name="JRF8/android_device_samsung_lt02-common"      path="device/samsung/lt02-common" remote="gh" revision="cm-14.1" />
+  <project name="misanthropy81/android_vendor_samsung_lt02wifi" path="vendor/samsung/lt02wifi"  remote="gh" revision="cm-14.1" />
+  <project name="misanthropy81/android_kernel_samsung_lt02"     path="kernel/samsung/lt02"      remote="gh" revision="cm-14.1" />
+</manifest>
