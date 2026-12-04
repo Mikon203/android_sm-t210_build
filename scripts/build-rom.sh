@@ -39,6 +39,8 @@ set +e
 source build/envsetup.sh
 set -e
 lunch lineage_lt02wifi-userdebug
+# Use the Android 7.1 build system's supported javac/dx path instead of Jack.
+export ANDROID_FORCE_JACK_ENABLED=disabled
 # Generate the shared CyanogenMod platform resource sources before Java compilation.
 mka org.cyanogenmod.platform-res -j"$(nproc)"
 mka bacon -j"$(nproc)"
