@@ -14,6 +14,22 @@ export ALLOW_MISSING_DEPENDENCIES=true
 export USE_CCACHE=1
 export CCACHE_DIR=/root/.ccache
 export ANDROID_JACK_VM_ARGS="-Dfile.encoding=UTF-8 -XX:+TieredCompilation -Xmx4g"
+
+# Docker removes this container after each job. Print Jack's server log on
+# failure so it is preserved in the workflow's always-uploaded build.log.
+dump_jack_server_log() {
+  status=$?
+  if [ "$status" -ne 0 ]; then
+    echo "===== Jack server log (build exit $status) ====="
+    if [ -x /lineage/prebuilts/sdk/tools/jack-admin ]; then
+      /lineage/prebuilts/sdk/tools/jack-admin server-log || true
+    else
+      echo "Jack admin script not found."
+    fi
+  fi
+}
+trap dump_jack_server_log EXIT
+
 git config --global user.name ci
 git config --global user.email ci@users.noreply.github.com
 ccache -M 20G
