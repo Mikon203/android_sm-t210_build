@@ -21,8 +21,8 @@ dump_jack_server_log() {
   status=$?
   if [ "$status" -ne 0 ]; then
     echo "===== Jack diagnostics (build exit $status) ====="
-    if [ -x /lineage/prebuilts/sdk/tools/jack-diagnose ]; then
-      timeout 30 /lineage/prebuilts/sdk/tools/jack-diagnose || true
+    if [ -f /lineage/prebuilts/sdk/tools/jack-diagnose ]; then
+      timeout 30 bash /lineage/prebuilts/sdk/tools/jack-diagnose || true
     else
       echo "Jack diagnose script not found."
     fi
@@ -75,11 +75,12 @@ for start, line in enumerate(lines):
             end += 1
         prop = "".join(lines[start:end + 1])
         prop = re.sub(r"(?<![\w.])TLSv1(?:\.1)?(?![\w.])", "", prop)
-        prop = re.sub(r",\s*,+", ",", prop)
-        prop = re.sub(r",\s*(\\\s*\n)", r" \1", prop)
-        prop = re.sub(r",\s*$", "", prop)
+        prop = re.sub(r",[ \t]*,+", ",", prop)
+        prop = re.sub(r",[ \t]*$", "", prop)
         if re.search(r"(?<![\w.])TLSv1(?:\.1)?(?![\w.])", prop):
             sys.exit("TLSv1/TLSv1.1 remain disabled in Java security configuration.")
+        print("Updated jdk.tls.disabledAlgorithms:")
+        print(prop.rstrip())
         lines[start:end + 1] = [prop]
         break
 else:
