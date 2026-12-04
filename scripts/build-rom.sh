@@ -39,8 +39,30 @@ set +e
 source build/envsetup.sh
 set -e
 lunch lineage_lt02wifi-userdebug
-# Use the Android 7.1 build system's supported javac/dx path instead of Jack.
-export ANDROID_FORCE_JACK_ENABLED=disabled
+# Start Jack now so a broken local TLS handshake fails before a long compile.
+./prebuilts/sdk/tools/jack-admin install-server \
+  prebuilts/sdk/tools/jack-launcher.jar \
+  prebuilts/sdk/tools/jack-server-4.8.ALPHA.jar
+JACK_SERVER_VM_ARGUMENTS="$ANDROID_JACK_VM_ARGS" ./prebuilts/sdk/tools/jack-admin start-server
+# Jack's TLS 1.0/1.1 handshake is needed by this older build; restore support in this disposable container.
+JAVA_SECURITY="$JAVA_HOME/jre/lib/security/java.security"
+if [ ! -f "$JAVA_SECURITY" ]; then
+  JAVA_SECURITY=/etc/java-8-openjdk/security/java.security
+fi
+if [ ! -f "$JAVA_SECURITY" ]; then
+  echo "Could not find the Java 8 security configuration." >&2
+  exit 1
+fi
+sed -i '/^jdk\.tls\.disabledAlgorithms=/,/^[^[:space:]]/ {
+  s/TLSv1, TLSv1\.1, //g
+  s/, TLSv1, TLSv1\.1//g
+  s/, TLSv1\.1//g
+  s/, TLSv1//g
+}' "$JAVA_SECURITY"
+if sed -n '/^jdk\.tls\.disabledAlgorithms=/,/^[^[:space:]]/p' "$JAVA_SECURITY" | grep -Eq 'TLSv1(\.1)?'; then
+  echo "TLSv1/TLSv1.1 remain disabled in Java security configuration." >&2
+  exit 1
+fi
 # Generate the shared CyanogenMod platform resource sources before Java compilation.
 mka org.cyanogenmod.platform-res -j"$(nproc)"
 mka bacon -j"$(nproc)"
