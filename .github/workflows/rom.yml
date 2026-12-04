@@ -83,3 +83,7 @@ jobs:
             build.log
             lineage/out/error.log
           if-no-files-found: ignore
+
+      - name: Stop EC2 after job
+        if: always()
+        run: sudo shutdown -h +2
