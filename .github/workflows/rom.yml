@@ -7,11 +7,20 @@ jobs:
   build:
     runs-on: [self-hosted, linux, x64]
     timeout-minutes: 355
+    env:
+      LINEAGE_DIR: ${{ runner.workspace }}/lineage
     steps:
+      - name: Preserve synced source
+        run: |
+          if [ -d "$GITHUB_WORKSPACE/lineage" ] && [ ! -d "$LINEAGE_DIR" ]; then
+            sudo chown -R "$(id -u):$(id -g)" "$GITHUB_WORKSPACE/lineage"
+            mv "$GITHUB_WORKSPACE/lineage" "$LINEAGE_DIR"
+          fi
+
       - uses: actions/checkout@v4
 
       - name: Disk
-        run: df -h "$GITHUB_WORKSPACE" / /tmp
+        run: df -h "$RUNNER_WORKSPACE" / /tmp
 
       - name: Install Git LFS
         run: |
@@ -28,15 +37,15 @@ jobs:
           git config --global user.email "ci@users.noreply.github.com"
           git config --global color.ui false
           export TMPDIR="$RUNNER_TEMP"
-          mkdir -p "$HOME/bin" "$GITHUB_WORKSPACE/lineage"
+          mkdir -p "$HOME/bin" "$LINEAGE_DIR"
           curl -s https://storage.googleapis.com/git-repo-downloads/repo > "$HOME/bin/repo"
           chmod +x "$HOME/bin/repo"
-          cd "$GITHUB_WORKSPACE/lineage"
+          cd "$LINEAGE_DIR"
           "$HOME/bin/repo" init --depth=1 -u https://github.com/LineageOS/android.git -b cm-14.1
           mkdir -p .repo/local_manifests
           cp "$GITHUB_WORKSPACE/manifests/lt02wifi-rom.xml" .repo/local_manifests/
           "$HOME/bin/repo" sync -c -j2 --force-sync --no-clone-bundle --no-tags
-          df -h "$GITHUB_WORKSPACE"
+          df -h "$LINEAGE_DIR"
 
       - name: Install Docker
         run: |
@@ -52,21 +61,21 @@ jobs:
           set -o pipefail
           mkdir -p "$HOME/.ccache"
           sudo docker run --rm \
-            -v "$GITHUB_WORKSPACE/lineage:/lineage" \
+            -v "$LINEAGE_DIR:/lineage" \
             -v "$GITHUB_WORKSPACE/scripts:/scripts" \
             -v "$HOME/.ccache:/root/.ccache" \
             ubuntu:16.04 bash /scripts/build-rom.sh 2>&1 | tee "$GITHUB_WORKSPACE/build.log"
 
       - name: Restore workspace ownership
         if: always()
-        run: sudo chown -R "$(id -u):$(id -g)" "$GITHUB_WORKSPACE/lineage"
+        run: sudo chown -R "$(id -u):$(id -g)" "$LINEAGE_DIR"
 
       - name: Collect output
         if: success()
         run: |
           mkdir -p dist
-          cp "$GITHUB_WORKSPACE"/lineage/out/target/product/lt02wifi/lineage-*.zip dist/
-          cp "$GITHUB_WORKSPACE"/lineage/out/target/product/lt02wifi/boot.img dist/ || true
+          cp "$LINEAGE_DIR"/out/target/product/lt02wifi/lineage-*.zip dist/
+          cp "$LINEAGE_DIR"/out/target/product/lt02wifi/boot.img dist/ || true
           ls -lh dist
 
       - uses: actions/upload-artifact@v4
@@ -75,13 +84,20 @@ jobs:
           name: lineage-14.1-lt02wifi
           path: dist/*
 
+      - name: Collect build error log
+        if: always()
+        run: |
+          if [ -f "$LINEAGE_DIR/out/error.log" ]; then
+            cp "$LINEAGE_DIR/out/error.log" "$GITHUB_WORKSPACE/lineage-error.log"
+          fi
+
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: build-logs
           path: |
             build.log
-            lineage/out/error.log
+            lineage-error.log
           if-no-files-found: ignore
 
       - name: Stop EC2 after job
