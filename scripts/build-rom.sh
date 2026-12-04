@@ -39,12 +39,7 @@ set +e
 source build/envsetup.sh
 set -e
 lunch lineage_lt02wifi-userdebug
-# Start Jack now so a broken local TLS handshake fails before a long compile.
-./prebuilts/sdk/tools/jack-admin install-server \
-  prebuilts/sdk/tools/jack-launcher.jar \
-  prebuilts/sdk/tools/jack-server-4.8.ALPHA.jar
-JACK_SERVER_VM_ARGUMENTS="$ANDROID_JACK_VM_ARGS" ./prebuilts/sdk/tools/jack-admin start-server
-# Jack's TLS 1.0/1.1 handshake is needed by this older build; restore support in this disposable container.
+# Allow legacy TLS protocols only inside this disposable container for Jack's local server.
 JAVA_SECURITY="$JAVA_HOME/jre/lib/security/java.security"
 if [ ! -f "$JAVA_SECURITY" ]; then
   JAVA_SECURITY=/etc/java-8-openjdk/security/java.security
@@ -53,16 +48,40 @@ if [ ! -f "$JAVA_SECURITY" ]; then
   echo "Could not find the Java 8 security configuration." >&2
   exit 1
 fi
-sed -i '/^jdk\.tls\.disabledAlgorithms=/,/^[^[:space:]]/ {
-  s/TLSv1, TLSv1\.1, //g
-  s/, TLSv1, TLSv1\.1//g
-  s/, TLSv1\.1//g
-  s/, TLSv1//g
-}' "$JAVA_SECURITY"
-if sed -n '/^jdk\.tls\.disabledAlgorithms=/,/^[^[:space:]]/p' "$JAVA_SECURITY" | grep -Eq 'TLSv1(\.1)?'; then
-  echo "TLSv1/TLSv1.1 remain disabled in Java security configuration." >&2
-  exit 1
-fi
+python - "$JAVA_SECURITY" <<'PY'
+import re
+import sys
+
+path = sys.argv[1]
+with open(path) as f:
+    lines = f.readlines()
+
+for start, line in enumerate(lines):
+    if line.startswith("jdk.tls.disabledAlgorithms="):
+        end = start
+        while lines[end].rstrip("\r\n").endswith("\\\\") and end + 1 < len(lines):
+            end += 1
+        prop = "".join(lines[start:end + 1])
+        prop = re.sub(r"(?<![\\w.])TLSv1(?:\\.1)?(?![\\w.])", "", prop)
+        prop = re.sub(r",\\s*,+", ",", prop)
+        prop = re.sub(r",\\s*(\\\\\\s*\\n)", r" \\1", prop)
+        prop = re.sub(r",\\s*$", "", prop)
+        if re.search(r"(?<![\\w.])TLSv1(?:\\.1)?(?![\\w.])", prop):
+            sys.exit("TLSv1/TLSv1.1 remain disabled in Java security configuration.")
+        lines[start:end + 1] = [prop]
+        break
+else:
+    sys.exit("jdk.tls.disabledAlgorithms was not found.")
+
+with open(path, "w") as f:
+    f.writelines(lines)
+PY
+
+# Start Jack now so a broken local TLS handshake fails before a long compile.
+./prebuilts/sdk/tools/jack-admin install-server \
+  prebuilts/sdk/tools/jack-launcher.jar \
+  prebuilts/sdk/tools/jack-server-4.8.ALPHA.jar
+JACK_SERVER_VM_ARGUMENTS="$ANDROID_JACK_VM_ARGS" ./prebuilts/sdk/tools/jack-admin start-server
 # Generate the shared CyanogenMod platform resource sources before Java compilation.
 mka org.cyanogenmod.platform-res -j"$(nproc)"
 mka bacon -j"$(nproc)"
