@@ -59,14 +59,14 @@ with open(path) as f:
 for start, line in enumerate(lines):
     if line.startswith("jdk.tls.disabledAlgorithms="):
         end = start
-        while lines[end].rstrip("\r\n").endswith("\\\\") and end + 1 < len(lines):
+        while lines[end].rstrip("\r\n").endswith("\\") and end + 1 < len(lines):
             end += 1
         prop = "".join(lines[start:end + 1])
-        prop = re.sub(r"(?<![\\w.])TLSv1(?:\\.1)?(?![\\w.])", "", prop)
-        prop = re.sub(r",\\s*,+", ",", prop)
-        prop = re.sub(r",\\s*(\\\\\\s*\\n)", r" \\1", prop)
-        prop = re.sub(r",\\s*$", "", prop)
-        if re.search(r"(?<![\\w.])TLSv1(?:\\.1)?(?![\\w.])", prop):
+        prop = re.sub(r"(?<![\w.])TLSv1(?:\.1)?(?![\w.])", "", prop)
+        prop = re.sub(r",\s*,+", ",", prop)
+        prop = re.sub(r",\s*(\\\s*\n)", r" \1", prop)
+        prop = re.sub(r",\s*$", "", prop)
+        if re.search(r"(?<![\w.])TLSv1(?:\.1)?(?![\w.])", prop):
             sys.exit("TLSv1/TLSv1.1 remain disabled in Java security configuration.")
         lines[start:end + 1] = [prop]
         break
@@ -76,7 +76,6 @@ else:
 with open(path, "w") as f:
     f.writelines(lines)
 PY
-
 # Start Jack now so a broken local TLS handshake fails before a long compile.
 ./prebuilts/sdk/tools/jack-admin install-server \
   prebuilts/sdk/tools/jack-launcher.jar \
