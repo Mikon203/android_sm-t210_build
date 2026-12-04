@@ -20,11 +20,23 @@ export ANDROID_JACK_VM_ARGS="-Dfile.encoding=UTF-8 -XX:+TieredCompilation -Xmx4g
 dump_jack_server_log() {
   status=$?
   if [ "$status" -ne 0 ]; then
-    echo "===== Jack server startup output (build exit $status) ====="
-    if [ -f /root/.jack-server/logs/outputs.txt ]; then
-      tail -n 200 /root/.jack-server/logs/outputs.txt
+    echo "===== Jack diagnostics (build exit $status) ====="
+    if [ -x /lineage/prebuilts/sdk/tools/jack-diagnose ]; then
+      timeout 30 /lineage/prebuilts/sdk/tools/jack-diagnose || true
     else
-      echo "Jack server startup output file was not created."
+      echo "Jack diagnose script not found."
+    fi
+    echo "===== Jack log files ====="
+    if [ -d /root/.jack-server/logs ]; then
+      find /root/.jack-server/logs -maxdepth 2 -type f -print
+      for log in /root/.jack-server/logs/*; do
+        if [ -f "$log" ]; then
+          echo "----- $log -----"
+          tail -n 200 "$log"
+        fi
+      done
+    else
+      echo "Jack log directory was not created."
     fi
   fi
 }
