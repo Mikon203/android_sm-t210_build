@@ -7,11 +7,10 @@ jobs:
   build:
     runs-on: [self-hosted, linux, x64]
     timeout-minutes: 355
-    env:
-      LINEAGE_DIR: ${{ runner.workspace }}/lineage
     steps:
       - name: Preserve synced source
         run: |
+          LINEAGE_DIR="$RUNNER_WORKSPACE/lineage"
           if [ -d "$GITHUB_WORKSPACE/lineage" ] && [ ! -d "$LINEAGE_DIR" ]; then
             sudo chown -R "$(id -u):$(id -g)" "$GITHUB_WORKSPACE/lineage"
             mv "$GITHUB_WORKSPACE/lineage" "$LINEAGE_DIR"
@@ -33,6 +32,7 @@ jobs:
 
       - name: Sync LineageOS 14.1 source
         run: |
+          LINEAGE_DIR="$RUNNER_WORKSPACE/lineage"
           git config --global user.name "ci"
           git config --global user.email "ci@users.noreply.github.com"
           git config --global color.ui false
@@ -58,6 +58,7 @@ jobs:
 
       - name: Build (ubuntu 16.04 container)
         run: |
+          LINEAGE_DIR="$RUNNER_WORKSPACE/lineage"
           set -o pipefail
           mkdir -p "$HOME/.ccache"
           sudo docker run --rm \
@@ -68,11 +69,12 @@ jobs:
 
       - name: Restore workspace ownership
         if: always()
-        run: sudo chown -R "$(id -u):$(id -g)" "$LINEAGE_DIR"
+        run: sudo chown -R "$(id -u):$(id -g)" "$RUNNER_WORKSPACE/lineage"
 
       - name: Collect output
         if: success()
         run: |
+          LINEAGE_DIR="$RUNNER_WORKSPACE/lineage"
           mkdir -p dist
           cp "$LINEAGE_DIR"/out/target/product/lt02wifi/lineage-*.zip dist/
           cp "$LINEAGE_DIR"/out/target/product/lt02wifi/boot.img dist/ || true
@@ -87,6 +89,7 @@ jobs:
       - name: Collect build error log
         if: always()
         run: |
+          LINEAGE_DIR="$RUNNER_WORKSPACE/lineage"
           if [ -f "$LINEAGE_DIR/out/error.log" ]; then
             cp "$LINEAGE_DIR/out/error.log" "$GITHUB_WORKSPACE/lineage-error.log"
           fi
