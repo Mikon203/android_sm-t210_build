@@ -38,15 +38,28 @@ jobs:
           "$HOME/bin/repo" sync -c -j2 --force-sync --no-clone-bundle --no-tags
           df -h "$GITHUB_WORKSPACE"
 
+      - name: Install Docker
+        run: |
+          if ! command -v docker >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y docker.io
+          fi
+          sudo systemctl enable --now docker
+          sudo docker version
+
       - name: Build (ubuntu 16.04 container)
         run: |
           set -o pipefail
           mkdir -p "$HOME/.ccache"
-          docker run --rm \
+          sudo docker run --rm \
             -v "$GITHUB_WORKSPACE/lineage:/lineage" \
             -v "$GITHUB_WORKSPACE/scripts:/scripts" \
             -v "$HOME/.ccache:/root/.ccache" \
             ubuntu:16.04 bash /scripts/build-rom.sh 2>&1 | tee "$GITHUB_WORKSPACE/build.log"
+
+      - name: Restore workspace ownership
+        if: always()
+        run: sudo chown -R "$(id -u):$(id -g)" "$GITHUB_WORKSPACE/lineage"
 
       - name: Collect output
         if: success()
