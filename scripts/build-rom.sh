@@ -23,4 +23,6 @@ set +e
 source build/envsetup.sh
 set -e
 lunch lineage_lt02wifi-userdebug
+# Generate the shared CyanogenMod platform resource sources before Java compilation.
+mka org.cyanogenmod.platform-res -j"$(nproc)"
 mka bacon -j"$(nproc)"
