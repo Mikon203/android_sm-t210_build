@@ -5,24 +5,13 @@ on:
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, x64]
     timeout-minutes: 355
     steps:
-      - name: Maximize build space
-        uses: easimon/maximize-build-space@master
-        with:
-          root-reserve-mb: 4096
-          swap-size-mb: 4096
-          remove-dotnet: 'true'
-          remove-android: 'true'
-          remove-haskell: 'true'
-          remove-codeql: 'true'
-          remove-docker-images: 'true'
-
       - uses: actions/checkout@v4
 
       - name: Disk
-        run: df -h "$GITHUB_WORKSPACE" /
+        run: df -h "$GITHUB_WORKSPACE" / /tmp
 
       - name: Sync LineageOS 14.1 source
         run: |
@@ -39,29 +28,15 @@ jobs:
           "$HOME/bin/repo" sync -c -j8 --force-sync --no-clone-bundle --no-tags
           df -h "$GITHUB_WORKSPACE"
 
-      - name: Restore ccache
-        id: ccache
-        uses: actions/cache/restore@v4
-        with:
-          path: ~/.ccache
-          key: ccache-rom-lt02wifi-${{ github.run_id }}
-          restore-keys: ccache-rom-lt02wifi-
-
       - name: Build (ubuntu 16.04 container)
         run: |
+          set -o pipefail
           mkdir -p "$HOME/.ccache"
           docker run --rm \
             -v "$GITHUB_WORKSPACE/lineage:/lineage" \
             -v "$GITHUB_WORKSPACE/scripts:/scripts" \
             -v "$HOME/.ccache:/root/.ccache" \
             ubuntu:16.04 bash /scripts/build-rom.sh 2>&1 | tee "$GITHUB_WORKSPACE/build.log"
-
-      - name: Save ccache
-        if: always()
-        uses: actions/cache/save@v4
-        with:
-          path: ~/.ccache
-          key: ccache-rom-lt02wifi-${{ github.run_id }}
 
       - name: Collect output
         if: success()
