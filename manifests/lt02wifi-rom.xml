@@ -3,8 +3,14 @@
   <remote name="gh" fetch="https://github.com/" />
 
   <!-- lt02wifi / SM-T210, LineageOS 14.1 (Android 7.1) -->
+  <!-- ALL PROJECTS USING YOUR FORKS (Mikon203) -->
   <project name="Mikon203/android_device_samsung_lt02wifi" path="device/samsung/lt02wifi" remote="gh" revision="cm-14.1" />
-  <project name="Mikon203/android_device_samsung_lt02-common"      path="device/samsung/lt02-common" remote="gh" revision="cm-14.1" />
+  <project name="Mikon203/android_device_samsung_lt02-common"  path="device/samsung/lt02-common" remote="gh" revision="cm-14.1" />
   <project name="Mikon203/android_vendor_samsung_lt02wifi" path="vendor/samsung/lt02wifi"  remote="gh" revision="cm-14.1" />
-  <project name="Mikon203/android_kernel_samsung_lt02"     path="kernel/samsung/lt02"      remote="gh" revision="cm-14.1" />
+
+  <!-- KERNEL REMOVED - LineageOS cm-14.1 already provides proper kernel sources -->
+  <!-- ONLY ADD BACK IF ABSOLUTELY NECESSARY FOR SPECIFIC FIXES -->
+
+  <!-- External dependencies from LineageOS -->
+  <!-- <project name="LineageOS/android_external_chromium-webview" path="external/chromium-webview" remote="gh" revision="cm-14.1" /> -->
 </manifest>
