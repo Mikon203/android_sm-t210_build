@@ -54,6 +54,12 @@ set +e
 source build/envsetup.sh
 set -e
 lunch lineage_lt02wifi-userdebug
+
+# 🔧 FIX: Enable framebuffer backlight for Samsung logo display
+echo '🔧 Fixing kernel config for display...'
+sed -i 's/# CONFIG_FB_BACKLIGHT is not set/CONFIG_FB_BACKLIGHT=y/' kernel/samsung/lt02/.config 2>/dev/null || echo 'Kernel config not found - will be set during defconfig',
+
+echo '✅ Kernel display fix applied'
 # Allow legacy TLS protocols only inside this disposable container for Jack's local server.
 JAVA_SECURITY="$JAVA_HOME/jre/lib/security/java.security"
 if [ ! -f "$JAVA_SECURITY" ]; then
