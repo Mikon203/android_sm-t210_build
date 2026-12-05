@@ -4,12 +4,15 @@ set -e
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
 apt-get install -y -qq bc bison build-essential ccache curl flex g++-multilib gcc-multilib git gnupg gperf \
-  imagemagick lib32ncurses5-dev lib32readline-dev lib32z1-dev liblz4-tool libncurses5-dev libsdl1.2-dev \
+  imagemagick lsof lib32ncurses5-dev lib32readline-dev lib32z1-dev liblz4-tool libncurses5-dev libsdl1.2-dev \
   libssl-dev libwxgtk3.0-dev libxml2 libxml2-utils lzop pngcrush rsync schedtool squashfs-tools xsltproc \
   zip unzip zlib1g-dev openjdk-8-jdk python python-mako xz-utils
 export JAVA_HOME=/usr/lib/jvm/java-8-openjdk-amd64
 export PATH=$JAVA_HOME/bin:$PATH
 export LC_ALL=C
+# Docker doesn't set USER; Android's jack wrapper (set -u) dies with "USER: unbound variable" without it.
+export USER=root
+export HOME=/root
 export ALLOW_MISSING_DEPENDENCIES=true
 export USE_CCACHE=1
 export CCACHE_DIR=/root/.ccache
