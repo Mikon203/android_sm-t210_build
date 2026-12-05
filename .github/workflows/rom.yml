@@ -15,6 +15,11 @@ jobs:
             sudo chown -R "$(id -u):$(id -g)" "$GITHUB_WORKSPACE/lineage"
             mv "$GITHUB_WORKSPACE/lineage" "$LINEAGE_DIR"
           fi
+          # A cancelled/killed run skips the ownership-restore step, leaving the
+          # Docker-built tree root-owned; fix it up front so repo sync can write.
+          if [ -d "$LINEAGE_DIR" ]; then
+            sudo chown -R "$(id -u):$(id -g)" "$LINEAGE_DIR"
+          fi
 
       - uses: actions/checkout@v4
 
