@@ -47,6 +47,27 @@ jobs:
           "$HOME/bin/repo" sync -c -j2 --force-sync --no-clone-bundle --no-tags
           df -h "$LINEAGE_DIR"
 
+      - name: Fetch webview prebuilt (Git LFS)
+        run: |
+          # external/chromium-webview/prebuilt/arm/webview.apk is stored in Git LFS.
+          # repo sync can leave a 133-byte pointer file, which later breaks the build
+          # with "ZipException: error in opening zip file" in signapk.
+          LINEAGE_DIR="$RUNNER_WORKSPACE/lineage"
+          cd "$LINEAGE_DIR"
+          export TMPDIR="$RUNNER_TEMP"
+          "$HOME/bin/repo" forall external/chromium-webview/prebuilt/arm \
+            -c 'git lfs install --local && git lfs pull && git lfs checkout'
+          APK=external/chromium-webview/prebuilt/arm/webview.apk
+          ls -l "$APK"
+          SIZE=$(stat -c %s "$APK")
+          if [ "$SIZE" -lt 1000000 ]; then
+            echo "webview.apk is still an LFS pointer ($SIZE bytes):"
+            head -c 200 "$APK"
+            exit 1
+          fi
+          python3 -c "import sys,zipfile; assert zipfile.ZipFile(sys.argv[1]).testzip() is None" "$APK"
+          echo "webview.apk OK ($SIZE bytes)"
+
       - name: Install Docker
         run: |
           if ! command -v docker >/dev/null 2>&1; then
