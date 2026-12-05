@@ -12,5 +12,5 @@
   <!-- ONLY ADD BACK IF ABSOLUTELY NECESSARY FOR SPECIFIC FIXES -->
 
   <!-- External dependencies from LineageOS -->
-  <!-- <project name="LineageOS/android_external_chromium-webview" path="external/chromium-webview" remote="gh" revision="cm-14.1" /> -->
+  <project name="LineageOS/android_external_chromium-webview" path="external/chromium-webview" remote="gh" revision="cm-14.1" />
 </manifest>
