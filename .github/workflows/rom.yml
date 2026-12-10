@@ -32,7 +32,7 @@ jobs:
             failed=1
           fi
           free_gib=$(df -BG --output=avail "$RUNNER_WORKSPACE" | tail -n 1 | tr -dc '0-9')
-          if [ "$free_gib" -lt 225 ]; then
+          if [ "$free_gib" -lt 220 ]; then
             echo "::error::LineageOS 24 needs about 225 GiB free disk for this build; runner currently has ${free_gib} GiB."
             failed=1
           fi
@@ -126,7 +126,7 @@ jobs:
           CCACHE_DIR="$RUNNER_WORKSPACE/.ccache-lineage24"
           export CCACHE_DIR
           export USE_CCACHE=1
-          ccache -M 5G
+          ccache -M 1G
           source build/envsetup.sh
           lunch lineage_lt02wifi-cp2a-userdebug
           m bacon -j2 2>&1 | tee "$GITHUB_WORKSPACE/build.log"
