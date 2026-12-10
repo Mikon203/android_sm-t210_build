@@ -25,15 +25,16 @@ jobs:
         run: |
           set -euo pipefail
           VENDOR_BUNDLE="$RUNNER_WORKSPACE/lt02wifi-proprietary"
+          failed=0
           total_kib=$(awk '/MemTotal:/ {m=$2} /SwapTotal:/ {s=$2} END {print m+s}' /proc/meminfo)
           if [ "$total_kib" -lt 25165824 ]; then
-            echo "::error::This device tree needs at least 24 GiB RAM plus swap. Increase the EC2 runner memory/swap before building."
-            exit 1
+            echo "::error::This device tree needs at least 24 GiB combined RAM and swap. Increase EC2 memory/swap."
+            failed=1
           fi
           free_gib=$(df -BG --output=avail "$RUNNER_WORKSPACE" | tail -n 1 | tr -dc '0-9')
           if [ "$free_gib" -lt 225 ]; then
-            echo "::error::LineageOS 24 needs about 225 GiB free for this build. Expand the runner disk before building."
-            exit 1
+            echo "::error::LineageOS 24 needs about 225 GiB free disk for this build; runner currently has ${free_gib} GiB."
+            failed=1
           fi
           required=(
             vendor/firmware/mrvl/sd8787_uapsta.bin
@@ -43,18 +44,16 @@ jobs:
             etc/sirfgps.conf
             vendor-lib/libstdc++.so
           )
-          missing=0
           for file in "${required[@]}"; do
             if [ ! -s "$VENDOR_BUNDLE/$file" ]; then
               echo "::error::Missing private device file: $VENDOR_BUNDLE/$file"
-              missing=1
+              failed=1
             fi
           done
-          if [ "$missing" -ne 0 ]; then
-            echo "::error::Stage the extracted T210/T110 proprietary files on the self-hosted runner at $VENDOR_BUNDLE (see t210-24.0/vendor/README.md), then run this workflow."
+          if [ "$failed" -ne 0 ]; then
+            echo "::error::Fix the preflight items above, then rerun. Vendor file locations are documented in t210-24.0/vendor/README.md."
             exit 1
           fi
-
       - name: Install LineageOS 24 build packages
         run: |
           sudo apt-get update
