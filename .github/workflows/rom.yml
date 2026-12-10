@@ -1,133 +1,146 @@
-name: Build LineageOS 14.1 (lt02wifi / SM-T210)
+name: Build LineageOS 24.0 (lt02wifi / SM-T210)
 
 on:
-  workflow_dispatch:  # Only manual runs - no auto-trigger on push!
+  workflow_dispatch:
 
 jobs:
   build:
     runs-on: [self-hosted, linux, x64]
     timeout-minutes: 355
+    env:
+      LINEAGE_DIR: ${{ runner.workspace }}/lineage24
+      SETUP_REPO: ${{ runner.temp }}/lt02-build-config
+      VENDOR_BUNDLE: ${{ runner.workspace }}/lt02wifi-proprietary
+      CCACHE_DIR: ${{ runner.workspace }}/.ccache-lineage24
     steps:
-      - name: Preserve synced source
+      - uses: actions/checkout@v4
+
+      - name: Recover persistent workspace
         run: |
-          LINEAGE_DIR="$RUNNER_WORKSPACE/lineage"
-          if [ -d "$GITHUB_WORKSPACE/lineage" ] && [ ! -d "$LINEAGE_DIR" ]; then
-            sudo chown -R "$(id -u):$(id -g)" "$GITHUB_WORKSPACE/lineage"
-            mv "$GITHUB_WORKSPACE/lineage" "$LINEAGE_DIR"
-          fi
-          # A cancelled/killed run skips the ownership-restore step, leaving the
-          # Docker-built tree root-owned; fix it up front so repo sync can write.
           if [ -d "$LINEAGE_DIR" ]; then
             sudo chown -R "$(id -u):$(id -g)" "$LINEAGE_DIR"
           fi
+          mkdir -p "$LINEAGE_DIR" "$CCACHE_DIR"
+          df -h "$RUNNER_WORKSPACE" / /tmp
+          free -h
 
-      - uses: actions/checkout@v4
-
-      - name: Disk
-        run: df -h "$RUNNER_WORKSPACE" / /tmp
-
-      - name: Install Git LFS
+      - name: Check host and private device files
         run: |
-          if ! command -v git-lfs >/dev/null 2>&1; then
-            sudo apt-get update
-            sudo apt-get install -y git-lfs
+          set -euo pipefail
+          total_kib=$(awk '/MemTotal:/ {m=$2} /SwapTotal:/ {s=$2} END {print m+s}' /proc/meminfo)
+          if [ "$total_kib" -lt 25165824 ]; then
+            echo "::error::This device tree needs at least 24 GiB RAM plus swap. Increase the EC2 runner memory/swap before building."
+            exit 1
           fi
+          free_gib=$(df -BG --output=avail "$RUNNER_WORKSPACE" | tail -n 1 | tr -dc '0-9')
+          if [ "$free_gib" -lt 225 ]; then
+            echo "::error::LineageOS 24 needs about 225 GiB free for this build. Expand the runner disk before building."
+            exit 1
+          fi
+          required=(
+            vendor/firmware/mrvl/sd8787_uapsta.bin
+            vendor/firmware/goya-coda7542-vpu-fw.bin
+            lib/hw/gps.sirf.so
+            lib/hw/csr.cpd.so
+            etc/sirfgps.conf
+            vendor-lib/libstdc++.so
+          )
+          missing=0
+          for file in "${required[@]}"; do
+            if [ ! -s "$VENDOR_BUNDLE/$file" ]; then
+              echo "::error::Missing private device file: $VENDOR_BUNDLE/$file"
+              missing=1
+            fi
+          done
+          if [ "$missing" -ne 0 ]; then
+            echo "::error::Stage the extracted T210/T110 proprietary files on the self-hosted runner at $VENDOR_BUNDLE (see t210-24.0/vendor/README.md), then run this workflow."
+            exit 1
+          fi
+
+      - name: Install LineageOS 24 build packages
+        run: |
+          sudo apt-get update
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y \
+            bc bison build-essential ccache curl erofs-utils flex g++-multilib \
+            gcc-multilib git git-lfs gnupg gperf imagemagick kmod lz4 \
+            lib32readline-dev lib32z1-dev libdw-dev libelf-dev libgnutls28-dev \
+            libsdl1.2-dev libssl-dev libxml2 libxml2-utils lzop pngcrush \
+            protobuf-compiler python3-protobuf rsync schedtool squashfs-tools \
+            xsltproc xxd zip zlib1g-dev
           git lfs install
+          mkdir -p "$HOME/bin"
+          curl --fail --location https://storage.googleapis.com/git-repo-downloads/repo \
+            --output "$HOME/bin/repo"
+          chmod +x "$HOME/bin/repo"
+          "$HOME/bin/repo" version
           git lfs version
 
-      - name: Sync LineageOS 14.1 source
+      - name: Fetch lt02 build configuration
         run: |
-          LINEAGE_DIR="$RUNNER_WORKSPACE/lineage"
+          rm -rf "$SETUP_REPO"
+          git clone --depth=1 --branch mikon/rom-customizations \
+            https://github.com/Mikon203/lt02-lineageos.git "$SETUP_REPO"
+
+      - name: Sync pinned LineageOS 24 source
+        run: |
+          set -euo pipefail
           git config --global user.name "ci"
           git config --global user.email "ci@users.noreply.github.com"
           git config --global color.ui false
           export TMPDIR="$RUNNER_TEMP"
-          mkdir -p "$HOME/bin" "$LINEAGE_DIR"
-          curl -s https://storage.googleapis.com/git-repo-downloads/repo > "$HOME/bin/repo"
-          chmod +x "$HOME/bin/repo"
           cd "$LINEAGE_DIR"
-          "$HOME/bin/repo" init --depth=1 -u https://github.com/LineageOS/android.git -b cm-14.1
+          "$HOME/bin/repo" init --depth=1 --git-lfs \
+            -u https://github.com/LineageOS/android.git -b lineage-24.0
+          cp "$SETUP_REPO/t210-24.0/pinned.xml" .repo/manifests/lt02-pinned.xml
+          "$HOME/bin/repo" init -m lt02-pinned.xml
           mkdir -p .repo/local_manifests
-          cp "$GITHUB_WORKSPACE/manifests/lt02wifi-rom.xml" .repo/local_manifests/
-          "$HOME/bin/repo" sync -c -j2 --force-sync --no-clone-bundle --no-tags
+          cp "$SETUP_REPO/t210-24.0/local_manifest.xml" .repo/local_manifests/lt02wifi.xml
+          "$HOME/bin/repo" sync -c -j4 --force-sync --no-clone-bundle --no-tags
           df -h "$LINEAGE_DIR"
 
-      - name: Fetch webview prebuilt (Git LFS)
+      - name: Add vendor makefiles and private device files
         run: |
-          # external/chromium-webview/prebuilt/arm/webview.apk is stored in Git LFS.
-          # repo sync can leave a 133-byte pointer file, which later breaks the build
-          # with "ZipException: error in opening zip file" in signapk.
-          LINEAGE_DIR="$RUNNER_WORKSPACE/lineage"
+          set -euo pipefail
+          mkdir -p "$LINEAGE_DIR/vendor/samsung/lt02wifi/proprietary"
+          cp -a "$SETUP_REPO/t210-24.0/vendor/samsung/lt02wifi/." \
+            "$LINEAGE_DIR/vendor/samsung/lt02wifi/"
+          cp -a "$VENDOR_BUNDLE/." \
+            "$LINEAGE_DIR/vendor/samsung/lt02wifi/proprietary/"
+
+      - name: Apply device patches and WebView fix
+        run: |
+          set -euo pipefail
+          "$SETUP_REPO/apply-patches.sh" "$SETUP_REPO/t210-24.0" "$LINEAGE_DIR"
           cd "$LINEAGE_DIR"
-          export TMPDIR="$RUNNER_TEMP"
-          "$HOME/bin/repo" forall external/chromium-webview/prebuilt/arm \
-            -c 'git lfs install --local && git lfs pull && git lfs checkout'
-          APK=external/chromium-webview/prebuilt/arm/webview.apk
-          ls -l "$APK"
-          SIZE=$(stat -c %s "$APK")
-          if [ "$SIZE" -lt 1000000 ]; then
-            echo "webview.apk is still an LFS pointer ($SIZE bytes):"
-            head -c 200 "$APK"
-            exit 1
-          fi
-          python3 -c "import sys,zipfile; assert zipfile.ZipFile(sys.argv[1]).testzip() is None" "$APK"
-          echo "webview.apk OK ($SIZE bytes)"
+          device/samsung/lt02wifi/webview/make-webview.sh
 
-      - name: Install Docker
+      - name: Build flashable ROM
         run: |
-          if ! command -v docker >/dev/null 2>&1; then
-            sudo apt-get update
-            sudo apt-get install -y docker.io
-          fi
-          sudo systemctl enable --now docker
-          sudo docker version
+          set -euo pipefail
+          export USE_CCACHE=1
+          ccache -M 20G
+          source build/envsetup.sh
+          lunch lineage_lt02wifi-cp2a-userdebug
+          m bacon -j8 2>&1 | tee "$GITHUB_WORKSPACE/build.log"
 
-      - name: Build (ubuntu 16.04 container)
-        run: |
-          LINEAGE_DIR="$RUNNER_WORKSPACE/lineage"
-          set -o pipefail
-          mkdir -p "$HOME/.ccache"
-          sudo docker run --rm \
-            -v "$LINEAGE_DIR:/lineage" \
-            -v "$GITHUB_WORKSPACE/scripts:/scripts" \
-            -v "$HOME/.ccache:/root/.ccache" \
-            ubuntu:16.04 bash /scripts/build-rom.sh 2>&1 | tee "$GITHUB_WORKSPACE/build.log"
-
-      - name: Restore workspace ownership
-        if: always()
-        run: sudo chown -R "$(id -u):$(id -g)" "$RUNNER_WORKSPACE/lineage"
-
-      - name: Collect output
-        if: success()
-        run: |
-          LINEAGE_DIR="$RUNNER_WORKSPACE/lineage"
-          mkdir -p dist
-          cp "$LINEAGE_DIR"/out/target/product/lt02wifi/lineage-*.zip dist/
-          cp "$LINEAGE_DIR"/out/target/product/lt02wifi/boot.img dist/ || true
-          ls -lh dist
-
-      - uses: actions/upload-artifact@v4
-        if: success()
-        with:
-          name: lineage-14.1-lt02wifi
-          path: dist/*
-
-      - name: Collect build error log
+      - name: Collect ROM and logs
         if: always()
         run: |
-          LINEAGE_DIR="$RUNNER_WORKSPACE/lineage"
-          if [ -f "$LINEAGE_DIR/out/error.log" ]; then
-            cp "$LINEAGE_DIR/out/error.log" "$GITHUB_WORKSPACE/lineage-error.log"
-          fi
+          mkdir -p "$GITHUB_WORKSPACE/dist"
+          find "$LINEAGE_DIR/out/target/product/lt02wifi" -maxdepth 1 \
+            -type f \( -name 'lineage-*.zip' -o -name 'boot.img' \) \
+            -exec cp -t "$GITHUB_WORKSPACE/dist" {} + 2>/dev/null || true
+          df -h "$RUNNER_WORKSPACE" / /tmp || true
 
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: build-logs
+          name: lineage-24.0-lt02wifi-build
           path: |
+            dist/*
             build.log
-            lineage-error.log
           if-no-files-found: ignore
+          compression-level: 0
 
       - name: Stop EC2 after job
         if: always()
