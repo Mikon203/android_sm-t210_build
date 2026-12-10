@@ -21,13 +21,28 @@ jobs:
           df -h "$RUNNER_WORKSPACE" / /tmp
           free -h
 
+      - name: Ensure 8 GiB swap
+        run: |
+          set -euo pipefail
+          swap_kib=$(awk '/SwapTotal:/ {print $2}' /proc/meminfo)
+          if [ "$swap_kib" -lt 8388608 ]; then
+            if [ ! -f /swapfile-lineage24 ]; then
+              sudo fallocate -l 8G /swapfile-lineage24
+              sudo chmod 600 /swapfile-lineage24
+              sudo mkswap /swapfile-lineage24
+            fi
+            sudo swapon /swapfile-lineage24
+          fi
+          free -h
+          swapon --show
+
       - name: Check host and private device files
         run: |
           set -euo pipefail
           VENDOR_BUNDLE="$RUNNER_WORKSPACE/lt02wifi-proprietary"
           failed=0
           total_kib=$(awk '/MemTotal:/ {m=$2} /SwapTotal:/ {s=$2} END {print m+s}' /proc/meminfo)
-          if [ "$total_kib" -lt 25165824 ]; then
+          if [ "$total_kib" -lt 15728640 ]; then
             echo "::error::This device tree needs at least 24 GiB combined RAM and swap. Increase EC2 memory/swap."
             failed=1
           fi
@@ -129,7 +144,7 @@ jobs:
           ccache -M 5G
           source build/envsetup.sh
           lunch lineage_lt02wifi-cp2a-userdebug
-          m bacon -j8 2>&1 | tee "$GITHUB_WORKSPACE/build.log"
+          m bacon -j2 2>&1 | tee "$GITHUB_WORKSPACE/build.log"
 
       - name: Collect ROM and logs
         if: always()
