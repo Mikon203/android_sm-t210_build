@@ -21,21 +21,6 @@ jobs:
           df -h "$RUNNER_WORKSPACE" / /tmp
           free -h
 
-      - name: Ensure 8 GiB swap
-        run: |
-          set -euo pipefail
-          swap_kib=$(awk '/SwapTotal:/ {print $2}' /proc/meminfo)
-          if [ "$swap_kib" -lt 8388608 ]; then
-            if [ ! -f /swapfile-lineage24 ]; then
-              sudo fallocate -l 8G /swapfile-lineage24
-              sudo chmod 600 /swapfile-lineage24
-              sudo mkswap /swapfile-lineage24
-            fi
-            sudo swapon /swapfile-lineage24
-          fi
-          free -h
-          swapon --show
-
       - name: Check host and private device files
         run: |
           set -euo pipefail
