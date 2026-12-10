@@ -7,16 +7,13 @@ jobs:
   build:
     runs-on: [self-hosted, linux, x64]
     timeout-minutes: 355
-    env:
-      LINEAGE_DIR: ${{ runner.workspace }}/lineage24
-      SETUP_REPO: ${{ runner.temp }}/lt02-build-config
-      VENDOR_BUNDLE: ${{ runner.workspace }}/lt02wifi-proprietary
-      CCACHE_DIR: ${{ runner.workspace }}/.ccache-lineage24
     steps:
       - uses: actions/checkout@v4
 
       - name: Recover persistent workspace
         run: |
+          LINEAGE_DIR="$RUNNER_WORKSPACE/lineage24"
+          CCACHE_DIR="$RUNNER_WORKSPACE/.ccache-lineage24"
           if [ -d "$LINEAGE_DIR" ]; then
             sudo chown -R "$(id -u):$(id -g)" "$LINEAGE_DIR"
           fi
@@ -27,6 +24,7 @@ jobs:
       - name: Check host and private device files
         run: |
           set -euo pipefail
+          VENDOR_BUNDLE="$RUNNER_WORKSPACE/lt02wifi-proprietary"
           total_kib=$(awk '/MemTotal:/ {m=$2} /SwapTotal:/ {s=$2} END {print m+s}' /proc/meminfo)
           if [ "$total_kib" -lt 25165824 ]; then
             echo "::error::This device tree needs at least 24 GiB RAM plus swap. Increase the EC2 runner memory/swap before building."
@@ -77,6 +75,7 @@ jobs:
 
       - name: Fetch lt02 build configuration
         run: |
+          SETUP_REPO="$RUNNER_TEMP/lt02-build-config"
           rm -rf "$SETUP_REPO"
           git clone --depth=1 --branch mikon/rom-customizations \
             https://github.com/Mikon203/lt02-lineageos.git "$SETUP_REPO"
@@ -84,6 +83,8 @@ jobs:
       - name: Sync pinned LineageOS 24 source
         run: |
           set -euo pipefail
+          LINEAGE_DIR="$RUNNER_WORKSPACE/lineage24"
+          SETUP_REPO="$RUNNER_TEMP/lt02-build-config"
           git config --global user.name "ci"
           git config --global user.email "ci@users.noreply.github.com"
           git config --global color.ui false
@@ -101,6 +102,9 @@ jobs:
       - name: Add vendor makefiles and private device files
         run: |
           set -euo pipefail
+          LINEAGE_DIR="$RUNNER_WORKSPACE/lineage24"
+          SETUP_REPO="$RUNNER_TEMP/lt02-build-config"
+          VENDOR_BUNDLE="$RUNNER_WORKSPACE/lt02wifi-proprietary"
           mkdir -p "$LINEAGE_DIR/vendor/samsung/lt02wifi/proprietary"
           cp -a "$SETUP_REPO/t210-24.0/vendor/samsung/lt02wifi/." \
             "$LINEAGE_DIR/vendor/samsung/lt02wifi/"
@@ -110,6 +114,8 @@ jobs:
       - name: Apply device patches and WebView fix
         run: |
           set -euo pipefail
+          LINEAGE_DIR="$RUNNER_WORKSPACE/lineage24"
+          SETUP_REPO="$RUNNER_TEMP/lt02-build-config"
           "$SETUP_REPO/apply-patches.sh" "$SETUP_REPO/t210-24.0" "$LINEAGE_DIR"
           cd "$LINEAGE_DIR"
           device/samsung/lt02wifi/webview/make-webview.sh
@@ -117,6 +123,9 @@ jobs:
       - name: Build flashable ROM
         run: |
           set -euo pipefail
+          LINEAGE_DIR="$RUNNER_WORKSPACE/lineage24"
+          CCACHE_DIR="$RUNNER_WORKSPACE/.ccache-lineage24"
+          export CCACHE_DIR
           export USE_CCACHE=1
           ccache -M 20G
           source build/envsetup.sh
@@ -126,6 +135,7 @@ jobs:
       - name: Collect ROM and logs
         if: always()
         run: |
+          LINEAGE_DIR="$RUNNER_WORKSPACE/lineage24"
           mkdir -p "$GITHUB_WORKSPACE/dist"
           find "$LINEAGE_DIR/out/target/product/lt02wifi" -maxdepth 1 \
             -type f \( -name 'lineage-*.zip' -o -name 'boot.img' \) \
