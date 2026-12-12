@@ -40,11 +40,13 @@ jobs:
           export PATH=$HOME/.local/bin:$PATH
           sudo rm -rf $HOME/pmbootstrap-work
           mkdir -p $HOME/pmbootstrap-work
-          yes '' | pmbootstrap --details-to-stdout init || true
-          A=$HOME/pmbootstrap-work/cache_git/pmaports
-          test -d $A || { echo "pmaports not cloned by init"; ls -la $HOME/pmbootstrap-work; exit 1; }
+          A=$HOME/.local/var/pmbootstrap/cache_git/pmaports
+          rm -rf $A
+          mkdir -p $(dirname $A)
+          git clone --depth 1 https://gitlab.nura.eco/nura/pmaports.git $A
           mkdir -p $A/device/testing
           cp -r $GITHUB_WORKSPACE/device-samsung-lt02wifi $GITHUB_WORKSPACE/linux-samsung-lt02wifi $A/device/testing/
+          yes '' | pmbootstrap --details-to-stdout init || true
           pmbootstrap --details-to-stdout checksum linux-samsung-lt02wifi device-samsung-lt02wifi
           pmbootstrap --details-to-stdout build linux-samsung-lt02wifi device-samsung-lt02wifi
           pmbootstrap --details-to-stdout install --no-sshd || true
