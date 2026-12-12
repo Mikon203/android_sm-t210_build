@@ -38,7 +38,14 @@ jobs:
       - name: Build
         run: |
           export PATH=$HOME/.local/bin:$PATH
-          sudo rm -rf $HOME/pmbootstrap-work
+          pmbootstrap shutdown
+          mount_targets=$(findmnt -rn -o TARGET | awk -v root="$HOME/pmbootstrap-work" '$0 == root || index($0, root "/") == 1')
+          if [ -n "$mount_targets" ]; then
+            echo "pmbootstrap mounts remain; refusing to remove the work directory:" >&2
+            printf '%s\n' "$mount_targets" >&2
+            exit 1
+          fi
+          sudo rm -rf "$HOME/pmbootstrap-work"
           mkdir -p $HOME/pmbootstrap-work
           A=$HOME/.local/var/pmbootstrap/cache_git/pmaports
           rm -rf $A
