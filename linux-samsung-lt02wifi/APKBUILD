@@ -1,6 +1,6 @@
 # Maintainer: Mikon <mikon@example.invalid>
 # Kernel config: lt02wifi_android_defconfig + pmos.fragment (see config-*.armv7)
-maintainer="Mikon"
+maintainer="Mikon <mikotopro11@gmail.com>"
 pkgname=linux-samsung-lt02wifi
 pkgver=4.19.325
 pkgrel=0

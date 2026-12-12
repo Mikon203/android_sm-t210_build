@@ -1,5 +1,5 @@
 # Reference: <https://postmarketos.org/devicepkg>
-maintainer="Mikon"
+maintainer="Mikon <mikotopro11@gmail.com>"
 pkgname=device-samsung-lt02wifi
 pkgdesc="Samsung Galaxy Tab 3 7.0 Wi-Fi (SM-T210)"
 pkgver=1
