@@ -17,6 +17,9 @@ deviceinfo_screen_height="1024"
 # Bootloader related (kernel image already has the DTB appended)
 deviceinfo_flash_method="heimdall-bootimg"
 deviceinfo_generate_bootimg="true"
+
+# Keep the boot image small enough for the device kernel partition.
+deviceinfo_create_initfs_extra="true"
 deviceinfo_flash_offset_base="0x10000000"
 deviceinfo_flash_offset_kernel="0x00008000"
 deviceinfo_flash_offset_ramdisk="0x01000000"
