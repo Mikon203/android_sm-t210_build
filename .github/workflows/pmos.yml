@@ -18,6 +18,13 @@ jobs:
           git clone --depth 1 https://gitlab.postmarketos.org/postmarketOS/pmbootstrap.git ~/pmbootstrap
           mkdir -p ~/.local/bin
           ln -sf ~/pmbootstrap/pmbootstrap.py ~/.local/bin/pmbootstrap
+      - name: Resources (swap, limits)
+        run: |
+          nproc; free -h; df -h /
+          if ! swapon --show | grep -q swapfile; then
+            sudo fallocate -l 8G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile
+          fi
+          free -h
       - name: Config
         run: |
           mkdir -p ~/.config
@@ -26,6 +33,7 @@ jobs:
           device = samsung-lt02wifi
           ui = console
           work = $HOME/pmbootstrap-work
+          jobs = 2
           CFG
       - name: Build
         run: |
