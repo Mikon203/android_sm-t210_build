@@ -24,6 +24,7 @@ builddir="$srcdir/$_repository-$_commit"
 
 prepare() {
 	default_prepare
+	REPLACE_GCCH=0
 	. downstreamkernel_prepare
 }
 
