@@ -1,0 +1,44 @@
+name: Build postmarketOS (lt02wifi)
+on: workflow_dispatch
+jobs:
+  build:
+    runs-on: [self-hosted, Linux, X64]
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Deps
+        run: sudo apt-get update && sudo apt-get install -y git python3-pip openssl kpartx
+      - name: Pin kernel commit
+        run: |
+          C=$(curl -s https://api.github.com/repos/Mikon203/android_kernel_samsung_lt02wifi_goyawifi/commits/lineage-24.0 | python3 -c 'import sys,json;print(json.load(sys.stdin)["sha"])')
+          sed -i "s/@COMMIT@/$C/" linux-samsung-lt02wifi/APKBUILD
+      - name: pmbootstrap + pmaports
+        run: |
+          pip3 install --user pmbootstrap || true
+          git clone --depth 1 https://gitlab.postmarketos.org/postmarketOS/pmaports.git ~/pmaports
+          mkdir -p ~/pmaports/device/testing
+          cp -r device-samsung-lt02wifi linux-samsung-lt02wifi ~/pmaports/device/testing/
+      - name: Config
+        run: |
+          mkdir -p ~/.config
+          cat > ~/.config/pmbootstrap_v3.cfg <<CFG
+          [pmbootstrap]
+          device = samsung-lt02wifi
+          ui = console
+          work = $HOME/pmbootstrap-work
+          aports = $HOME/pmaports
+          CFG
+      - name: Build
+        run: |
+          export PATH=$HOME/.local/bin:$PATH
+          pmbootstrap --details-to-stdout checksum linux-samsung-lt02wifi device-samsung-lt02wifi
+          pmbootstrap --details-to-stdout build linux-samsung-lt02wifi device-samsung-lt02wifi
+          pmbootstrap --details-to-stdout install --no-sshd || true
+          pmbootstrap export
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pmos-lt02wifi
+          path: /tmp/postmarketOS-export/*
+      - name: Shut down instance
+        if: always()
+        run: sudo shutdown -h +1

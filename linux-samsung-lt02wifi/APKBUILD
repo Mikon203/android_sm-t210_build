@@ -1,0 +1,38 @@
+# Maintainer: Mikon
+_flavor="samsung-lt02wifi"
+pkgname=linux-$_flavor
+pkgver=4.19.325
+pkgrel=0
+pkgdesc="Samsung Galaxy Tab 3 7.0 Wi-Fi kernel (4.19, PXA986 DT)"
+arch="armv7"
+_carch="arm"
+url="https://github.com/Mikon203/android_kernel_samsung_lt02wifi_goyawifi"
+license="GPL-2.0-only"
+options="!strip !check !tracedeps pmb:cross-native"
+makedepends="bash bc bison findutils flex openssl-dev perl gmp-dev mpc1-dev mpfr-dev"
+_commit="@COMMIT@"
+source="$pkgname-$_commit.tar.gz::$url/archive/$_commit.tar.gz
+	pmos.fragment"
+builddir="$srcdir/android_kernel_samsung_lt02wifi_goyawifi-$_commit"
+_outdir="out"
+
+. downstreamkernel_prepare_config
+prepare() {
+	default_prepare
+	cd "$builddir"
+	make ARCH=arm lt02wifi_android_defconfig O=$_outdir
+	./scripts/kconfig/merge_config.sh -m -O $_outdir $_outdir/.config "$srcdir/pmos.fragment"
+	make ARCH=arm O=$_outdir olddefconfig
+}
+build() {
+	unset LDFLAGS
+	make ARCH=arm O=$_outdir CC="${CC:-gcc}" zImage dtbs modules
+}
+package() {
+	downstreamkernel_package "$builddir" "$pkgdir" "$_carch" "$_flavor" "$_outdir"
+	# DTB is appended to zImage by pmbootstrap (deviceinfo_append_dtb)
+	install -Dm644 "$builddir/$_outdir/arch/arm/boot/dts/pxa986-samsung-lt02wifi.dtb" \
+		"$pkgdir/boot/dtbs/pxa986-samsung-lt02wifi.dtb"
+}
+sha512sums="SKIP
+SKIP"
