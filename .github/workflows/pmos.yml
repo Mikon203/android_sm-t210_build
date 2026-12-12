@@ -49,7 +49,7 @@ jobs:
           yes '' | pmbootstrap --details-to-stdout init || true
           pmbootstrap --details-to-stdout checksum linux-samsung-lt02wifi device-samsung-lt02wifi
           pmbootstrap --details-to-stdout build linux-samsung-lt02wifi device-samsung-lt02wifi
-          pmbootstrap --details-to-stdout install --no-sshd || true
+          pmbootstrap --details-to-stdout install --no-sshd --password ci-build-only
           pmbootstrap export
       - uses: actions/upload-artifact@v4
         with:
