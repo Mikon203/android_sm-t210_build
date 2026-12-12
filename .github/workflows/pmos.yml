@@ -18,10 +18,6 @@ jobs:
           git clone --depth 1 https://gitlab.postmarketos.org/postmarketOS/pmbootstrap.git ~/pmbootstrap
           mkdir -p ~/.local/bin
           ln -sf ~/pmbootstrap/pmbootstrap.py ~/.local/bin/pmbootstrap
-          rm -rf ~/pmaports
-          git clone --depth 1 https://gitlab.postmarketos.org/postmarketOS/pmaports.git ~/pmaports
-          mkdir -p ~/pmaports/device/testing
-          cp -r device-samsung-lt02wifi linux-samsung-lt02wifi ~/pmaports/device/testing/
       - name: Config
         run: |
           mkdir -p ~/.config
@@ -30,13 +26,17 @@ jobs:
           device = samsung-lt02wifi
           ui = console
           work = $HOME/pmbootstrap-work
-          aports = $HOME/pmaports
           CFG
       - name: Build
         run: |
           export PATH=$HOME/.local/bin:$PATH
+          sudo rm -rf $HOME/pmbootstrap-work
           mkdir -p $HOME/pmbootstrap-work
           yes '' | pmbootstrap --details-to-stdout init || true
+          A=$HOME/pmbootstrap-work/cache_git/pmaports
+          test -d $A || { echo "pmaports not cloned by init"; ls -la $HOME/pmbootstrap-work; exit 1; }
+          mkdir -p $A/device/testing
+          cp -r $GITHUB_WORKSPACE/device-samsung-lt02wifi $GITHUB_WORKSPACE/linux-samsung-lt02wifi $A/device/testing/
           pmbootstrap --details-to-stdout checksum linux-samsung-lt02wifi device-samsung-lt02wifi
           pmbootstrap --details-to-stdout build linux-samsung-lt02wifi device-samsung-lt02wifi
           pmbootstrap --details-to-stdout install --no-sshd || true
