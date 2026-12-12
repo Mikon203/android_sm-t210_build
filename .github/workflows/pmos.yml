@@ -14,7 +14,11 @@ jobs:
           sed -i "s/@COMMIT@/$C/" linux-samsung-lt02wifi/APKBUILD
       - name: pmbootstrap + pmaports
         run: |
-          pip3 install --user pmbootstrap || true
+          rm -rf ~/pmbootstrap
+          git clone --depth 1 https://gitlab.postmarketos.org/postmarketOS/pmbootstrap.git ~/pmbootstrap
+          mkdir -p ~/.local/bin
+          ln -sf ~/pmbootstrap/pmbootstrap.py ~/.local/bin/pmbootstrap
+          rm -rf ~/pmaports
           git clone --depth 1 https://gitlab.postmarketos.org/postmarketOS/pmaports.git ~/pmaports
           mkdir -p ~/pmaports/device/testing
           cp -r device-samsung-lt02wifi linux-samsung-lt02wifi ~/pmaports/device/testing/
