@@ -1,38 +1,51 @@
-# Maintainer: Mikon
-_flavor="samsung-lt02wifi"
-pkgname=linux-$_flavor
+# Maintainer: Mikon <mikon@example.invalid>
+# Kernel config: lt02wifi_android_defconfig + pmos.fragment (see config-*.armv7)
+maintainer="Mikon"
+pkgname=linux-samsung-lt02wifi
 pkgver=4.19.325
 pkgrel=0
 pkgdesc="Samsung Galaxy Tab 3 7.0 Wi-Fi kernel (4.19, PXA986 DT)"
 arch="armv7"
 _carch="arm"
+_flavor="samsung-lt02wifi"
 url="https://github.com/Mikon203/android_kernel_samsung_lt02wifi_goyawifi"
 license="GPL-2.0-only"
 options="!strip !check !tracedeps pmb:cross-native"
-makedepends="bash bc bison findutils flex openssl-dev perl gmp-dev mpc1-dev mpfr-dev"
-_commit="@COMMIT@"
-source="$pkgname-$_commit.tar.gz::$url/archive/$_commit.tar.gz
-	pmos.fragment"
-builddir="$srcdir/android_kernel_samsung_lt02wifi_goyawifi-$_commit"
-_outdir="out"
+makedepends="perl sed installkernel bash gmp-dev bc linux-headers elfutils-dev devicepkg-dev openssl-dev flex bison findutils diffutils"
 
-. downstreamkernel_prepare_config
+_repository="android_kernel_samsung_lt02wifi_goyawifi"
+_commit="@COMMIT@"
+_config="config-$_flavor.$arch"
+source="
+	$pkgname-$_commit.tar.gz::$url/archive/$_commit.tar.gz
+	$_config
+"
+builddir="$srcdir/$_repository-$_commit"
+
 prepare() {
 	default_prepare
-	cd "$builddir"
-	make ARCH=arm lt02wifi_android_defconfig O=$_outdir
-	./scripts/kconfig/merge_config.sh -m -O $_outdir $_outdir/.config "$srcdir/pmos.fragment"
-	make ARCH=arm O=$_outdir olddefconfig
+	. downstreamkernel_prepare
 }
+
 build() {
 	unset LDFLAGS
-	make ARCH=arm O=$_outdir CC="${CC:-gcc}" zImage dtbs modules
+	make ARCH="$_carch" CC="${CC:-gcc}" \
+		KBUILD_BUILD_VERSION="$((pkgrel + 1))-postmarketOS" \
+		zImage dtbs modules
+	# Samsung bootloader: append the DTB to the zImage
+	cat arch/arm/boot/zImage \
+		arch/arm/boot/dts/pxa986-samsung-lt02wifi.dtb \
+		> arch/arm/boot/zImage-dtb
 }
+
 package() {
-	downstreamkernel_package "$builddir" "$pkgdir" "$_carch" "$_flavor" "$_outdir"
-	# DTB is appended to zImage by pmbootstrap (deviceinfo_append_dtb)
-	install -Dm644 "$builddir/$_outdir/arch/arm/boot/dts/pxa986-samsung-lt02wifi.dtb" \
-		"$pkgdir/boot/dtbs/pxa986-samsung-lt02wifi.dtb"
+	downstreamkernel_package "$builddir" "$pkgdir" "$_carch" "$_flavor"
+	make ARCH="$_carch" CC="${CC:-gcc}" modules_install \
+		INSTALL_MOD_PATH="$pkgdir" INSTALL_MOD_STRIP=1
+	rm -f "$pkgdir"/lib/modules/*/build "$pkgdir"/lib/modules/*/source
 }
-sha512sums="SKIP
-SKIP"
+
+sha512sums="
+SKIP
+SKIP
+"

@@ -1,23 +1,30 @@
-# Maintainer: Mikon
+# Reference: <https://postmarketos.org/devicepkg>
+maintainer="Mikon"
 pkgname=device-samsung-lt02wifi
 pkgdesc="Samsung Galaxy Tab 3 7.0 Wi-Fi (SM-T210)"
-pkgver=0.1
+pkgver=1
 pkgrel=0
 url="https://postmarketos.org"
 license="MIT"
 arch="armv7"
 options="!check !archcheck"
-depends="postmarketos-base linux-samsung-lt02wifi mkbootimg mesa-dri-gallium mesa-egl linux-firmware-mwifiex"
+depends="
+	linux-firmware-mrvl
+	linux-samsung-lt02wifi
+	mkbootimg
+	postmarketos-base
+"
 makedepends="devicepkg-dev"
 source="deviceinfo"
-subpackages="$pkgname-nonfree-firmware:nonfree_firmware"
 
-build() { devicepkg_build $startdir $pkgname; }
-package() { devicepkg_package $startdir $pkgname; }
-
-nonfree_firmware() {
-	pkgdesc="Marvell SD8787 WiFi/BT firmware"
-	depends="linux-firmware-mwifiex"
-	mkdir "$subpkgdir"
+build() {
+	devicepkg_build $startdir $pkgname
 }
-sha512sums="SKIP"
+
+package() {
+	devicepkg_package $startdir $pkgname
+}
+
+sha512sums="
+SKIP
+"
