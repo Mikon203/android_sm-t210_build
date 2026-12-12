@@ -45,3 +45,6 @@ CONFIG_BACKLIGHT_CLASS_DEVICE=y
 # CONFIG_USB_CONFIGFS_F_ACC is not set
 # CONFIG_USB_CONFIGFS_UEVENT is not set
 # CONFIG_ANDROID_PARANOID_NETWORK is not set
+# --- debug build: no watchdog resets, no auto-reboot on panic
+# CONFIG_PXA988_WATCHDOG is not set
+CONFIG_PANIC_TIMEOUT=0

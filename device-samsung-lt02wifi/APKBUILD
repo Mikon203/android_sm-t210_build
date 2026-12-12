@@ -13,6 +13,8 @@ depends="
 	linux-samsung-lt02wifi
 	mkbootimg
 	postmarketos-base
+	postmarketos-mkinitfs-hook-debug-shell
+	postmarketos-mkinitfs-hook-verbose-initfs
 "
 makedepends="devicepkg-dev"
 source="deviceinfo"
