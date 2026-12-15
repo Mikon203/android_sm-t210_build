@@ -1,4 +1,4 @@
-name: Auto-build LineageOS 14.1 + TWRP (xcover3velte / SM-G389F)
+name: Auto-build LineageOS 14.1 + TWRP (Docker Ubuntu 16.04)
 
 on:
   workflow_dispatch:
@@ -23,6 +23,11 @@ on:
         options: [userdebug, eng, user]
       build_twrp:
         description: "Also build TWRP recovery.img"
+        required: false
+        default: true
+        type: boolean
+      shutdown_after:
+        description: "Power off the self-hosted runner when finished or failed"
         required: false
         default: true
         type: boolean
@@ -52,80 +57,90 @@ jobs:
     timeout-minutes: 1440
     steps:
       # ======================================================================
-      # 0. Prepare persistent workspace
+      # 0. Prepare persistent host workspace & install Docker if missing
       # ======================================================================
-      - name: "0. Prepare persistent workspace"
+      - name: "0. Prepare host workspace & Docker"
         run: |
           WORK="$HOME/xcover3velte-build"
-          mkdir -p "$WORK"/{bin,scripts,firmware,stock,out/artifacts,ccache,lineage}
-          {
-            echo "WORK=$WORK"
-            echo "LOS=$WORK/lineage"
-            echo "STOCK=$WORK/stock"
-            echo "JAVA_HOME=/usr/lib/jvm/java-8-openjdk-amd64"
-          } >> "$GITHUB_ENV"
-          echo "$WORK/bin" >> "$GITHUB_PATH"
-          git config --global user.name "xcover3velte-ci"
-          git config --global user.email "ci@xcover3velte.invalid"
-          git config --global color.ui false
-          git config --global core.compression 0
+          mkdir -p "$WORK"/{bin,scripts,firmware,stock,out/artifacts,ccache,lineage,docker}
+          echo "WORK=$WORK" >> "$GITHUB_ENV"
+
+          if ! command -v docker >/dev/null 2>&1; then
+            sudo apt-get update -y
+            sudo apt-get install -y docker.io
+            sudo systemctl enable --now docker
+          fi
+          sudo usermod -aG docker "$USER" || true
           df -h "$WORK" || true
 
       # ======================================================================
-      # 1. Install legacy AOSP build environment
+      # 1. Build legacy Ubuntu 16.04 (Xenial) AOSP container image
       # ======================================================================
-      - name: "1. Install legacy AOSP build environment"
+      - name: "1. Build Ubuntu 16.04 AOSP Docker image"
         run: |
-          sudo -n true || { echo "::error::Passwordless sudo is required on the runner"; exit 1; }
-          export DEBIAN_FRONTEND=noninteractive
-          sudo apt-get update -y
+          cat > "$WORK/docker/Dockerfile" <<'EOF'
+          FROM ubuntu:16.04
 
-          want=(git git-core gnupg flex bison build-essential zip unzip curl wget file cpio kmod
-            zlib1g-dev gcc-multilib g++-multilib libc6-dev-i386 lib32ncurses-dev lib32ncurses5-dev
-            libncurses5 libncurses5-dev libncurses-dev x11proto-core-dev libx11-dev lib32z1-dev
-            libgl1-mesa-dev libxml2-utils xsltproc fontconfig lib32readline-dev libreadline-dev
-            openjdk-8-jdk openjdk-8-jre-headless python2 python2.7 python3 python3-pip python3-venv
-            ccache android-sdk-libsparse-utils simg2img p7zip-full lz4 liblz4-tool lzop xz-utils bc
-            rsync imagemagick schedtool squashfs-tools pngcrush gperf libssl-dev libelf-dev
-            libxml2 libxml2-dev pkg-config libtool autoconf automake m4 patch jq abootimg openssl
-            libsdl1.2-dev xxd)
-          install=()
-          for p in "${want[@]}"; do
-            if apt-cache show "$p" >/dev/null 2>&1; then install+=("$p"); fi
-          done
-          sudo apt-get install -y --no-install-recommends "${install[@]}"
+          ENV DEBIAN_FRONTEND=noninteractive
+          ENV LANG=C.UTF-8
+          ENV LC_ALL=C
+          ENV JAVA_HOME=/usr/lib/jvm/java-8-openjdk-amd64
 
-          # Enable legacy TLS for Android 7.1 Jack compiler on JDK 8
-          sudo sed -i -E '/^jdk\.tls\.disabledAlgorithms=/ s/TLSv1(\.1)?, ?//g' \
-            "$JAVA_HOME/jre/lib/security/java.security" || true
+          RUN apt-get update && apt-get install -y --no-install-recommends \
+              bc bison build-essential ccache cpio curl file flex g++-multilib gcc-multilib \
+              git gnupg gperf imagemagick kmod lib32ncurses5-dev lib32readline-dev lib32z1-dev \
+              libc6-dev-i386 libelf-dev libgl1-mesa-dev liblz4-tool libncurses5-dev libsdl1.2-dev \
+              libssl-dev libtool libx11-dev libxml2 libxml2-utils lzop m4 make openssl p7zip-full \
+              patch pkg-config pngcrush python python-dev python3 python3-pip python3-setuptools \
+              python3-wheel rsync schedtool squashfs-tools unzip wget x11proto-core-dev xsltproc \
+              xxd xz-utils zip zlib1g-dev openjdk-8-jdk android-tools-fsutils abootimg ca-certificates \
+              && rm -rf /var/lib/apt/lists/*
 
-          # Ensure `python` points to Python 2.7 for cm-14.1
-          if command -v python2 >/dev/null 2>&1; then
-            ln -sf "$(command -v python2)" "$WORK/bin/python"
-          else
-            sudo apt-get install -y libbz2-dev libsqlite3-dev libffi-dev liblzma-dev tk-dev || true
-            export PYENV_ROOT="$WORK/pyenv"
-            [ -d "$PYENV_ROOT" ] || git clone --depth=1 https://github.com/pyenv/pyenv.git "$PYENV_ROOT"
-            "$PYENV_ROOT/bin/pyenv" install -s 2.7.18
-            ln -sf "$PYENV_ROOT/versions/2.7.18/bin/python2.7" "$WORK/bin/python"
-          fi
+          # Re-enable legacy TLS for Android 7.1 Jack server
+          RUN sed -i -E '/^jdk\.tls\.disabledAlgorithms=/ s/TLSv1(\.1)?, ?//g' \
+              /usr/lib/jvm/java-8-openjdk-amd64/jre/lib/security/java.security || true
 
-          # Install repo tool
-          curl -fsSL --retry 5 https://storage.googleapis.com/git-repo-downloads/repo -o "$WORK/bin/repo"
-          chmod +x "$WORK/bin/repo"
+          # Install Google repo tool
+          RUN curl -fsSL https://storage.googleapis.com/git-repo-downloads/repo -o /usr/local/bin/repo \
+              && chmod +x /usr/local/bin/repo
 
-          # Install samloader in isolated venv
-          python3 -m venv "$WORK/venv"
-          "$WORK/venv/bin/pip" install --upgrade pip wheel
-          "$WORK/venv/bin/pip" install "git+https://github.com/martinetd/samloader.git"
-          ln -sf "$WORK/venv/bin/samloader" "$WORK/bin/samloader"
+          # Install samloader in Python 3
+          RUN pip3 install --upgrade pip setuptools wheel && \
+              pip3 install "git+https://github.com/martinetd/samloader.git"
+
+          RUN git config --global user.name "xcover3velte-ci" && \
+              git config --global user.email "ci@xcover3velte.invalid" && \
+              git config --global color.ui false
+          EOF
+
+          sudo docker build -t xcover3velte-aosp16:latest "$WORK/docker"
+
+      # ======================================================================
+      # 2. Run entire sync, firmware unpack, tree synthesis & build in Docker
+      # ======================================================================
+      - name: "2. Sync, synthesize & compile LineageOS 14.1 + TWRP in Ubuntu 16.04"
+        run: |
+          cat > "$WORK/scripts/build_all.sh" <<'SCRIPT'
+          #!/usr/bin/env bash
+          set -euo pipefail
+
+          WORK="/work"
+          LOS="$WORK/lineage"
+          STOCK="$WORK/stock"
+          DEVICE="xcover3velte"
+          MODEL="SM-G389F"
+          LOS_BRANCH="cm-14.1"
+          FIRMWARE_URL="${FIRMWARE_URL:-}"
+          CSC="${CSC:-XEO}"
+          IMEI="${IMEI:-}"
+          BUILD_VARIANT="${BUILD_VARIANT:-userdebug}"
+          BUILD_TWRP="${BUILD_TWRP:-true}"
+
+          export USE_CCACHE=1
+          export CCACHE_DIR="$WORK/ccache"
           ccache -M 60G || true
 
-      # ======================================================================
-      # 2. Shallow-sync LineageOS cm-14.1 + hardware/samsung + microG patch
-      # ======================================================================
-      - name: "2a. Shallow-sync LineageOS cm-14.1 + device/kernel repos"
-        run: |
+          # --- 2a. Shallow-sync LineageOS 14.1 + device/kernel repos ---
           cd "$LOS"
           if [ ! -d .repo ]; then
             repo init -u https://github.com/LineageOS/android.git -b "$LOS_BRANCH" \
@@ -142,25 +157,20 @@ jobs:
           EOF
           repo sync -c --force-sync --no-clone-bundle --no-tags -j"$(nproc)"
 
-      - name: "2b. Apply microG signature spoofing patch"
-        run: |
+          # --- 2b. MicroG signature spoofing patch ---
           cd "$LOS/frameworks/base"
           if ! git grep -q "FAKE_PACKAGE_SIGNATURE" core/res/AndroidManifest.xml; then
             curl -fsSL "https://raw.githubusercontent.com/microg/GmsCore/master/patches/android_frameworks_base-N.patch" -o /tmp/microg.patch || true
             if [ -s /tmp/microg.patch ]; then
-              git apply --whitespace=nowarn /tmp/microg.patch || echo "::warning::microG patch conflicted; continuing"
+              git apply --whitespace=nowarn /tmp/microg.patch || echo "WARN: microG patch conflicted; continuing"
             fi
           fi
 
-      # ======================================================================
-      # 3. Kernel tuning (ZRAM / LZ4 / Permissive SELinux)
-      # ======================================================================
-      - name: "3. Tune Exynos 3475 kernel defconfig"
-        run: |
+          # --- 3. Kernel tuning (ZRAM / LZ4 / Permissive SELinux) ---
           KDIR="$LOS/kernel/samsung/xcover3velte"
           DEFCONFIG=$(find "$KDIR/arch/arm/configs" -maxdepth 1 -name "*xcover3*" -o -name "*universal3475*" | head -n1)
-          [ -n "$DEFCONFIG" ] || { echo "::error::No defconfig found in $KDIR/arch/arm/configs"; exit 1; }
-          cp "$DEFCONFIG" "$DEFCONFIG.bak"
+          [ -n "$DEFCONFIG" ] || { echo "ERROR: No defconfig found"; exit 1; }
+          cp -n "$DEFCONFIG" "$DEFCONFIG.bak" || true
 
           python3 - "$DEFCONFIG" "$KDIR" <<'PY'
           import sys, pathlib
@@ -186,25 +196,20 @@ jobs:
           cfg_path.write_text(text)
           PY
 
-      # ======================================================================
-      # 4. Fetch SM-G389F firmware & extract system + boot ramdisk
-      # ======================================================================
-      - name: "4. Fetch SM-G389F firmware & unpack system + boot ramdisk"
-        run: |
+          # --- 4. Fetch SM-G389F firmware & unpack system + boot ramdisk ---
           cd "$WORK/firmware"
           rm -rf unpacked "$STOCK"
           mkdir -p unpacked "$STOCK"/{system,ramdisk}
 
-          if [ -n "${{ inputs.firmware_url }}" ]; then
-            curl -fL --retry 3 "${{ inputs.firmware_url }}" -o stock.zip
+          if [ -n "$FIRMWARE_URL" ]; then
+            curl -fL --retry 3 "$FIRMWARE_URL" -o stock.zip
           else
-            VER=$(samloader -m "$MODEL" -r "${{ inputs.csc }}" checkupdate)
+            VER=$(samloader -m "$MODEL" -r "$CSC" checkupdate)
             echo "Latest Samsung firmware: $VER"
-            IMEI="${{ inputs.imei }}"
             [ -n "$IMEI" ] || IMEI="358240051111110"
-            samloader -m "$MODEL" -r "${{ inputs.csc }}" -i "$IMEI" download -v "$VER" -O .
+            samloader -m "$MODEL" -r "$CSC" -i "$IMEI" download -v "$VER" -O .
             ENC=$(ls -1 *.enc* | head -n1)
-            samloader -m "$MODEL" -r "${{ inputs.csc }}" -i "$IMEI" decrypt -v "$VER" -i "$ENC" -o stock.zip
+            samloader -m "$MODEL" -r "$CSC" -i "$IMEI" decrypt -v "$VER" -i "$ENC" -o stock.zip
           fi
 
           unzip -o stock.zip -d unpacked
@@ -212,9 +217,8 @@ jobs:
             [ -f "$tarf" ] && tar -xf "$tarf" -C unpacked || true
           done
 
-          # Unpack system.img
           SYS_IMG=$(find unpacked -name "system.img*" | head -n1)
-          [ -n "$SYS_IMG" ] || { echo "::error::system.img not found in firmware"; exit 1; }
+          [ -n "$SYS_IMG" ] || { echo "ERROR: system.img not found"; exit 1; }
           if [[ "$SYS_IMG" == *.lz4 ]]; then
             lz4 -d "$SYS_IMG" unpacked/system.sparse.img
             SYS_IMG="unpacked/system.sparse.img"
@@ -222,7 +226,6 @@ jobs:
           simg2img "$SYS_IMG" unpacked/system.raw.img
           7z x -y unpacked/system.raw.img -o"$STOCK/system" >/dev/null
 
-          # Unpack boot.img ramdisk for fstab & init*.rc
           BOOT_IMG=$(find unpacked -name "boot.img*" | head -n1)
           if [ -n "$BOOT_IMG" ]; then
             if [[ "$BOOT_IMG" == *.lz4 ]]; then
@@ -236,11 +239,7 @@ jobs:
             fi
           fi
 
-      # ======================================================================
-      # 5. Synthesize device/samsung/xcover3velte & vendor/samsung/xcover3velte
-      # ======================================================================
-      - name: "5. Synthesize LineageOS device & vendor trees"
-        run: |
+          # --- 5. Synthesize device & vendor trees ---
           DEV="$LOS/device/samsung/xcover3velte"
           TWRP="$LOS/device/samsung/xcover3velte-twrp"
           VEND="$LOS/vendor/samsung/xcover3velte"
@@ -250,7 +249,6 @@ jobs:
           cp -r "$TWRP"/* "$DEV/"
           KDEF=$(basename "$(find "$LOS/kernel/samsung/xcover3velte/arch/arm/configs" -maxdepth 1 -name "*xcover3*" -o -name "*universal3475*" | head -n1)")
 
-          # Copy stock fstab and hardware init scripts from unpacked ramdisk
           find "$STOCK/ramdisk" -maxdepth 1 \( -name "fstab.*" -o -name "init.samsung*.rc" -o -name "init.universal3475*.rc" -o -name "ueventd.*.rc" \) \
             -exec cp -v {} "$DEV/rootdir/" \; || true
 
@@ -277,7 +275,6 @@ jobs:
           NUM_FRAMEBUFFER_SURFACE_BUFFERS := 3
           EOF
 
-          # Physical Xcover 3 buttons (Recents=139, Home=172, Back=158, Xcover Key=217)
           cat > "$DEV/keylayout/gpio-keys.kl" <<'EOF'
           key 114   VOLUME_DOWN       WAKE
           key 115   VOLUME_UP         WAKE
@@ -288,7 +285,6 @@ jobs:
           key 217   CAMERA            WAKE
           EOF
 
-          # Extract proprietary vendor blobs from unpacked stock /system
           python3 - "$STOCK/system" "$VEND" <<'PY'
           import os, shutil, pathlib, sys
           src = pathlib.Path(sys.argv[1])
@@ -331,7 +327,6 @@ jobs:
           PRODUCT_MODEL := SM-G389F
           PRODUCT_MANUFACTURER := samsung
 
-          # Low-RAM (1.5GB) + ZRAM + 8GB Storage Optimizations
           PRODUCT_PROPERTY_OVERRIDES += \
               ro.config.low_ram=true \
               ro.config.zram=true \
@@ -352,11 +347,7 @@ jobs:
               $(eval PRODUCT_COPY_FILES += $(f):root/$(notdir $(f))))
           EOF
 
-      # ======================================================================
-      # 6. Fetch microG & F-Droid prebuilts
-      # ======================================================================
-      - name: "6. Bundle microG + F-Droid prebuilts"
-        run: |
+          # --- 6. Bundle microG + F-Droid prebuilts ---
           PRE="$LOS/vendor/samsung/xcover3velte/prebuilts"
           mkdir -p "$PRE"/{GmsCore,GsfProxy,FakeStore,FDroid}
 
@@ -386,31 +377,50 @@ jobs:
           EOF
           echo '$(call inherit-product-if-exists, vendor/samsung/xcover3velte/prebuilts/Android.mk)' >> "$LOS/device/samsung/xcover3velte/lineage_xcover3velte.mk"
 
-      # ======================================================================
-      # 7. Compile LineageOS 14.1 + TWRP & upload artifacts
-      # ======================================================================
-      - name: "7. Compile ROM & upload artifacts"
-        run: |
+          # --- 7. Compile ROM & TWRP ---
           cd "$LOS"
-          export LC_ALL=C
-          export USE_CCACHE=1
-          export CCACHE_DIR="$WORK/ccache"
           export ANDROID_JACK_VM_ARGS="-Dfile.encoding=UTF-8 -XX:+TieredCompilation -Xmx4G"
-
+          set +u
           source build/envsetup.sh
-          lunch "lineage_${DEVICE}-${{ inputs.build_variant }}"
+          lunch "lineage_${DEVICE}-${BUILD_VARIANT}"
+          set -u
+
           mka bacon -j"$(nproc)"
-          if [ "${{ inputs.build_twrp }}" = "true" ]; then
-            mka recoveryimage -j"$(nproc)" || echo "::warning::recoveryimage target failed; check TWRP BoardConfig"
+          if [ "$BUILD_TWRP" = "true" ]; then
+            mka recoveryimage -j"$(nproc)" || echo "WARN: recoveryimage target failed"
           fi
 
           cp -v "$LOS/out/target/product/$DEVICE"/lineage-*.zip "$WORK/out/artifacts/" || true
           cp -v "$LOS/out/target/product/$DEVICE"/recovery.img "$WORK/out/artifacts/" || true
           cd "$WORK/out/artifacts" && md5sum * > checksums.md5 || true
+          SCRIPT
 
-      - name: "8. Upload build artifacts"
+          chmod +x "$WORK/scripts/build_all.sh"
+
+          sudo docker run --rm \
+            -v "$WORK:/work" \
+            -e FIRMWARE_URL="${{ inputs.firmware_url }}" \
+            -e CSC="${{ inputs.csc }}" \
+            -e IMEI="${{ inputs.imei }}" \
+            -e BUILD_VARIANT="${{ inputs.build_variant }}" \
+            -e BUILD_TWRP="${{ inputs.build_twrp }}" \
+            xcover3velte-aosp16:latest /work/scripts/build_all.sh
+
+      # ======================================================================
+      # 3. Upload build artifacts
+      # ======================================================================
+      - name: "3. Upload build artifacts"
         uses: actions/upload-artifact@v4
         with:
           name: xcover3velte-lineage14.1-artifacts
           path: ~/xcover3velte-build/out/artifacts/*
           if-no-files-found: warn
+
+      # ======================================================================
+      # 4. Shutdown self-hosted runner when finished or failed
+      # ======================================================================
+      - name: "4. Power off runner"
+        if: always() && (inputs.shutdown_after == true || inputs.shutdown_after == '')
+        run: |
+          echo "Build finished (status: ${{ job.status }}). Powering off runner in 1 minute..."
+          sudo shutdown -h +1 "GitHub Actions build finished (${{ job.status }})"
