@@ -4,15 +4,15 @@ on:
   workflow_dispatch:
     inputs:
       firmware_url:
-        description: "Optional direct URL to a stock SM-G389F firmware .zip (skips samloader)"
+        description: "Direct URL to SM-G389F stock firmware .zip"
         required: false
-        default: ""
+        default: "https://sf08.click/v2/IxJCDiMnNB8SFiABIUAuFC4RHyszOx4lFzssIDs2ByAzMUEgOzEUQDMQMCMBOyw/OyQHBg04LAQPNh8/MzsfHA0lBxs4QC8pOxseLTQWLg0JOwY1NBtBHzsvKS0uGyAJLgAUJC8kHhczJz48LiwzETQRIRwXJQceMiUgBwNALx0vNjMeAxEHPBc4BkIeCzwGHgM8FCMkNDEjCxVACTghHzInDQYuFx8rIwAvJCFAMxE8EQY5NRshDjURPho0ES8kNRYhOR44LwsJEQc5NBsjKyEAPg4hAAYsLjgeLDQRHg4yJTMsMiUNKzwAPh8mGzk5FyUzDTUHQQEuByADISxBIwMnOUANQAokMzYCICMXPjkDFzA1CS8pDTsxHhwzQAZCOzEHHjMsNCsNMT4eODAeHgk7NCQBFiwnODApBwMwPhsjJBUUMywpPC8DByAvNi4FOAAhKTw/FD01OCBCJicsDjs7BiM1ET4XARIwPRIWITszMSk5FxsHAi4XBzgDEQIaOxsgCjI4HhAjOAZCIwM0FB4kDTkjFjQGHjkTEw=="
       csc:
-        description: "CSC / region used for samloader"
+        description: "CSC / region fallback for samloader"
         required: false
         default: "XEO"
       imei:
-        description: "Optional IMEI/serial for samloader (a valid fallback is used if empty)"
+        description: "Optional real IMEI/serial fallback for samloader"
         required: false
         default: ""
       build_variant:
@@ -74,9 +74,9 @@ jobs:
           df -h "$WORK" || true
 
       # ======================================================================
-      # 1. Fetch stock SM-G389F firmware using modern Python 3.11 container
+      # 1. Fetch stock SM-G389F firmware from direct link (with zip verification)
       # ======================================================================
-      - name: "1. Fetch SM-G389F stock firmware (Python 3.11 samloader container)"
+      - name: "1. Fetch SM-G389F stock firmware"
         run: |
           sudo docker run --rm \
             -v "$WORK/firmware:/firmware" \
@@ -87,24 +87,45 @@ jobs:
             python:3.11-slim bash -c '
               set -euo pipefail
               cd /firmware
-              if [ -f stock.zip ] && [ -s stock.zip ]; then
-                echo "Reusing existing /firmware/stock.zip"
+              if [ -f stock.zip ] && unzip -t stock.zip >/dev/null 2>&1; then
+                echo "Reusing verified existing /firmware/stock.zip"
                 exit 0
               fi
-              apt-get update -qq && apt-get install -y -qq --no-install-recommends git curl ca-certificates >/dev/null
+              rm -f stock.zip
+              apt-get update -qq && apt-get install -y -qq --no-install-recommends git curl ca-certificates unzip >/dev/null
+
               if [ -n "$FIRMWARE_URL" ]; then
-                curl -fL --retry 3 "$FIRMWARE_URL" -o stock.zip
-              else
-                pip install -q "git+https://github.com/martinetd/samloader.git"
-                [ -n "$IMEI" ] || IMEI="358240051111110"
-                VER=$(samloader -m "$MODEL" -r "$CSC" -i "$IMEI" checkupdate)
-                echo "Latest Samsung firmware: $VER"
-                samloader -m "$MODEL" -r "$CSC" -i "$IMEI" download -v "$VER" -O .
-                ENC=$(ls -1 *.enc* | head -n1)
-                ENC_VER="${ENC##*.enc}"
-                samloader -m "$MODEL" -r "$CSC" -i "$IMEI" decrypt -v "$VER" -V "$ENC_VER" -i "$ENC" -o stock.zip
-                rm -f "$ENC"
+                echo "Downloading firmware from SamFW mirror link..."
+                curl -fL --retry 3 -A "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36" \
+                  -e "https://samfw.com/" "$FIRMWARE_URL" -o stock.zip
+                if ! unzip -t stock.zip >/dev/null 2>&1; then
+                  echo "::error::Downloaded file is not a valid zip (SamFW token may have expired or returned HTML)."
+                  head -c 300 stock.zip || true
+                  rm -f stock.zip
+                  exit 1
+                fi
+                echo "Firmware zip verified successfully!"
+                exit 0
               fi
+
+              pip install -q "git+https://github.com/martinetd/samloader.git"
+              IMEIS=()
+              [ -n "$IMEI" ] && IMEIS+=("$IMEI")
+              IMEIS+=("358240070000008" "357329070000001")
+              CSCS=("$CSC" "XEO" "DBT" "BTU" "XEF" "TMZ" "ROM")
+              for im in "${IMEIS[@]}"; do
+                for reg in "${CSCS[@]}"; do
+                  if VER=$(samloader -m "$MODEL" -r "$reg" -i "$im" checkupdate 2>/dev/null); then
+                    samloader -m "$MODEL" -r "$reg" -i "$im" download -v "$VER" -O .
+                    ENC=$(ls -1 *.enc* | head -n1)
+                    ENC_VER="${ENC##*.enc}"
+                    samloader -m "$MODEL" -r "$reg" -i "$im" decrypt -v "$VER" -V "$ENC_VER" -i "$ENC" -o stock.zip
+                    rm -f "$ENC"
+                    exit 0
+                  fi
+                done
+              done
+              exit 1
             '
 
       # ======================================================================
