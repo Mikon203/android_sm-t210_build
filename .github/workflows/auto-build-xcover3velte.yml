@@ -1,18 +1,23 @@
 name: Auto-build LineageOS 14.1 + TWRP (Docker Ubuntu 16.04)
 
+# Pipeline for Samsung Galaxy Xcover 3 Value Edition (SM-G389F / xcover3velte).
+#   helper container (python 3.11): firmware download, repo sync, microG, kernel tuning, tree synthesis, blobs
+#   Ubuntu 16.04 container:         the actual AOSP/Lineage compile (+ optional TWRP)
+# All logic lives in scripts/xcover3velte/ so it can be edited and tested without YAML-escaping pain.
+
 on:
   workflow_dispatch:
     inputs:
       firmware_url:
-        description: "Direct URL to SM-G389F stock firmware .zip"
+        description: "Optional direct URL to a stock SM-G389F firmware .zip (normally NOT needed: Samsung FUS is used)"
         required: false
-        default: "https://sf08.click/v2/IxJCDiMnNB8SFiABIUAuFC4RHyszOx4lFzssIDs2ByAzMUEgOzEUQDMQMCMBOyw/OyQHBg04LAQPNh8/MzsfHA0lBxs4QC8pOxseLTQWLg0JOwY1NBtBHzsvKS0uGyAJLgAUJC8kHhczJz48LiwzETQRIRwXJQceMiUgBwNALx0vNjMeAxEHPBc4BkIeCzwGHgM8FCMkNDEjCxVACTghHzInDQYuFx8rIwAvJCFAMxE8EQY5NRshDjURPho0ES8kNRYhOR44LwsJEQc5NBsjKyEAPg4hAAYsLjgeLDQRHg4yJTMsMiUNKzwAPh8mGzk5FyUzDTUHQQEuByADISxBIwMnOUANQAokMzYCICMXPjkDFzA1CS8pDTsxHhwzQAZCOzEHHjMsNCsNMT4eODAeHgk7NCQBFiwnODApBwMwPhsjJBUUMywpPC8DByAvNi4FOAAhKTw/FD01OCBCJicsDjs7BiM1ET4XARIwPRIWITszMSk5FxsHAi4XBzgDEQIaOxsgCjI4HhAjOAZCIwM0FB4kDTkjFjQGHjkTEw=="
+        default: ""
       csc:
-        description: "CSC / region fallback for samloader"
+        description: "CSC / region for the Samsung FUS download"
         required: false
         default: "XEO"
-      imei:
-        description: "Optional real IMEI/serial fallback for samloader"
+      firmware_version:
+        description: "Optional exact firmware version PDA/CSC/MODEM (empty = latest)"
         required: false
         default: ""
       build_variant:
@@ -34,6 +39,7 @@ on:
   push:
     paths:
       - ".github/workflows/auto-build-xcover3velte.yml"
+      - "scripts/xcover3velte/**"
 
 concurrency:
   group: xcover3velte-build
@@ -49,411 +55,96 @@ defaults:
 env:
   DEVICE: xcover3velte
   MODEL: SM-G389F
-  LOS_BRANCH: cm-14.1
 
 jobs:
   build:
     runs-on: self-hosted
     timeout-minutes: 1440
     steps:
-      # ======================================================================
-      # 0. Prepare persistent host workspace & install Docker if missing
-      # ======================================================================
+      - uses: actions/checkout@v4
+
       - name: "0. Prepare host workspace & Docker"
         run: |
           WORK="$HOME/xcover3velte-build"
-          mkdir -p "$WORK"/{bin,scripts,firmware,stock,out/artifacts,ccache,lineage,docker}
+          mkdir -p "$WORK"/{firmware,stock,out/artifacts,ccache,lineage,twrp,ref}
           echo "WORK=$WORK" >> "$GITHUB_ENV"
-
           if ! command -v docker >/dev/null 2>&1; then
             sudo apt-get update -y
             sudo apt-get install -y docker.io
             sudo systemctl enable --now docker
           fi
-          sudo usermod -aG docker "$USER" || true
           df -h "$WORK" || true
+          free -g || true
+          # stale artifacts from older runs must not leak into this run's upload
+          sudo rm -f "$WORK"/out/artifacts/* || true
 
-      # ======================================================================
-      # 1. Fetch stock SM-G389F firmware from direct link (with zip verification)
-      # ======================================================================
-      - name: "1. Fetch SM-G389F stock firmware"
+      - name: "1. Build helper (python 3.11) and Ubuntu 16.04 images"
+        run: |
+          sudo docker build -f scripts/xcover3velte/helper.Dockerfile -t x3-helper scripts/xcover3velte
+          sudo docker build -f scripts/xcover3velte/xenial.Dockerfile -t x3-xenial scripts/xcover3velte
+
+      - name: "2. Fetch SM-G389F stock firmware (Samsung FUS via samloader-rs)"
+        env:
+          FIRMWARE_URL: ${{ inputs.firmware_url }}
+          CSC: ${{ inputs.csc || 'XEO' }}
+          FIRMWARE_VERSION: ${{ inputs.firmware_version }}
         run: |
           sudo docker run --rm \
-            -v "$WORK/firmware:/firmware" \
-            -e MODEL="$MODEL" \
-            -e FIRMWARE_URL="${{ inputs.firmware_url }}" \
-            -e CSC="${{ inputs.csc }}" \
-            -e IMEI="${{ inputs.imei }}" \
-            python:3.11-slim bash -c '
-              set -euo pipefail
-              cd /firmware
-              if [ -f stock.zip ] && unzip -t stock.zip >/dev/null 2>&1; then
-                echo "Reusing verified existing /firmware/stock.zip"
-                exit 0
-              fi
-              rm -f stock.zip
-              apt-get update -qq && apt-get install -y -qq --no-install-recommends git curl ca-certificates unzip >/dev/null
+            -v "$WORK:/work" -v "$PWD/scripts/xcover3velte:/scripts:ro" \
+            -e MODEL="$MODEL" -e CSC -e FIRMWARE_URL -e FIRMWARE_VERSION \
+            x3-helper bash /scripts/fetch_firmware.sh
 
-              if [ -n "$FIRMWARE_URL" ]; then
-                echo "Downloading firmware from SamFW mirror link..."
-                curl -fL --retry 3 -A "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36" \
-                  -e "https://samfw.com/" "$FIRMWARE_URL" -o stock.zip
-                if ! unzip -t stock.zip >/dev/null 2>&1; then
-                  echo "::error::Downloaded file is not a valid zip (SamFW token may have expired or returned HTML)."
-                  head -c 300 stock.zip || true
-                  rm -f stock.zip
-                  exit 1
-                fi
-                echo "Firmware zip verified successfully!"
-                exit 0
-              fi
-
-              pip install -q "git+https://github.com/martinetd/samloader.git"
-              IMEIS=()
-              [ -n "$IMEI" ] && IMEIS+=("$IMEI")
-              IMEIS+=("358240070000008" "357329070000001")
-              CSCS=("$CSC" "XEO" "DBT" "BTU" "XEF" "TMZ" "ROM")
-              for im in "${IMEIS[@]}"; do
-                for reg in "${CSCS[@]}"; do
-                  if VER=$(samloader -m "$MODEL" -r "$reg" -i "$im" checkupdate 2>/dev/null); then
-                    samloader -m "$MODEL" -r "$reg" -i "$im" download -v "$VER" -O .
-                    ENC=$(ls -1 *.enc* | head -n1)
-                    ENC_VER="${ENC##*.enc}"
-                    samloader -m "$MODEL" -r "$reg" -i "$im" decrypt -v "$VER" -V "$ENC_VER" -i "$ENC" -o stock.zip
-                    rm -f "$ENC"
-                    exit 0
-                  fi
-                done
-              done
-              exit 1
-            '
-
-      # ======================================================================
-      # 2. Build legacy Ubuntu 16.04 (Xenial) AOSP container image
-      # ======================================================================
-      - name: "2. Build Ubuntu 16.04 AOSP Docker image"
+      - name: "3. Sync sources, apply microG, tune kernel, synthesize device tree, extract blobs, debloat"
         run: |
-          cat > "$WORK/docker/Dockerfile" <<'EOF'
-          FROM ubuntu:16.04
-
-          ENV DEBIAN_FRONTEND=noninteractive
-          ENV LANG=C.UTF-8
-          ENV LC_ALL=C
-          ENV JAVA_HOME=/usr/lib/jvm/java-8-openjdk-amd64
-
-          RUN apt-get update && apt-get install -y --no-install-recommends \
-              bc bison build-essential ccache cpio curl file flex g++-multilib gcc-multilib \
-              git gnupg gperf imagemagick kmod lib32ncurses5-dev lib32readline-dev lib32z1-dev \
-              libc6-dev-i386 libelf-dev libgl1-mesa-dev liblz4-tool libncurses5-dev libsdl1.2-dev \
-              libssl-dev libtool libx11-dev libxml2 libxml2-utils lzop m4 make openssl p7zip-full \
-              patch pkg-config pngcrush python python-dev python3 rsync schedtool squashfs-tools \
-              unzip wget x11proto-core-dev xsltproc vim-common xz-utils zip zlib1g-dev \
-              openjdk-8-jdk android-tools-fsutils abootimg ca-certificates \
-              && rm -rf /var/lib/apt/lists/*
-
-          # Re-enable legacy TLS for Android 7.1 Jack server
-          RUN sed -i -E '/^jdk\.tls\.disabledAlgorithms=/ s/TLSv1(\.1)?, ?//g' \
-              /usr/lib/jvm/java-8-openjdk-amd64/jre/lib/security/java.security || true
-
-          # Install Google repo tool
-          RUN curl -fsSL https://storage.googleapis.com/git-repo-downloads/repo -o /usr/local/bin/repo \
-              && chmod +x /usr/local/bin/repo
-
-          RUN git config --global user.name "xcover3velte-ci" && \
-              git config --global user.email "ci@xcover3velte.invalid" && \
-              git config --global color.ui false
-          EOF
-
-          sudo docker build -t xcover3velte-aosp16:latest "$WORK/docker"
-
-      # ======================================================================
-      # 3. Run entire sync, unpack, tree synthesis & build in Ubuntu 16.04
-      # ======================================================================
-      - name: "3. Sync, synthesize & compile LineageOS 14.1 + TWRP in Ubuntu 16.04"
-        run: |
-          cat > "$WORK/scripts/build_all.sh" <<'SCRIPT'
-          #!/usr/bin/env bash
-          set -euo pipefail
-
-          WORK="/work"
-          LOS="$WORK/lineage"
-          STOCK="$WORK/stock"
-          DEVICE="xcover3velte"
-          LOS_BRANCH="cm-14.1"
-          BUILD_VARIANT="${BUILD_VARIANT:-userdebug}"
-          BUILD_TWRP="${BUILD_TWRP:-true}"
-
-          export USE_CCACHE=1
-          export CCACHE_DIR="$WORK/ccache"
-          ccache -M 60G || true
-
-          # --- 3a. Shallow-sync LineageOS 14.1 + device/kernel repos ---
-          cd "$LOS"
-          if [ ! -d .repo ]; then
-            repo init -u https://github.com/LineageOS/android.git -b "$LOS_BRANCH" \
-              --depth=1 --no-clone-bundle --no-repo-verify
-          fi
-          mkdir -p .repo/local_manifests
-          cat > .repo/local_manifests/xcover3velte.xml <<'EOF'
-          <?xml version="1.0" encoding="UTF-8"?>
-          <manifest>
-            <project name="LineageOS/android_hardware_samsung" path="hardware/samsung" remote="github" revision="cm-14.1" />
-            <project name="TeamWin/android_kernel_samsung_xcover3velte" path="kernel/samsung/xcover3velte" remote="github" revision="android-6.0" />
-            <project name="TeamWin/android_device_samsung_xcover3velte" path="device/samsung/xcover3velte-twrp" remote="github" revision="android-6.0" />
-          </manifest>
-          EOF
-          repo sync -c --force-sync --no-clone-bundle --no-tags -j"$(nproc)"
-
-          # --- 3b. MicroG signature spoofing patch ---
-          cd "$LOS/frameworks/base"
-          if ! git grep -q "FAKE_PACKAGE_SIGNATURE" core/res/AndroidManifest.xml; then
-            curl -fsSL "https://raw.githubusercontent.com/microg/GmsCore/master/patches/android_frameworks_base-N.patch" -o /tmp/microg.patch || true
-            if [ -s /tmp/microg.patch ]; then
-              git apply --whitespace=nowarn /tmp/microg.patch || echo "WARN: microG patch conflicted; continuing"
-            fi
-          fi
-
-          # --- 3c. Kernel tuning (ZRAM / LZ4 / Permissive SELinux) ---
-          KDIR="$LOS/kernel/samsung/xcover3velte"
-          DEFCONFIG=$(find "$KDIR/arch/arm/configs" -maxdepth 1 -name "*xcover3*" -o -name "*universal3475*" | head -n1)
-          [ -n "$DEFCONFIG" ] || { echo "ERROR: No defconfig found"; exit 1; }
-          cp -n "$DEFCONFIG" "$DEFCONFIG.bak" || true
-
-          python3 - "$DEFCONFIG" "$KDIR" <<'PY'
-          import sys, pathlib
-          cfg_path = pathlib.Path(sys.argv[1])
-          kdir = pathlib.Path(sys.argv[2])
-          text = cfg_path.read_text()
-
-          def set_opt(txt, key, val):
-              lines = [l for l in txt.splitlines() if not l.startswith(f"{key}=") and not l.startswith(f"# {key} is not set")]
-              lines.append(f"{key}={val}" if val != "n" else f"# {key} is not set")
-              return "\n".join(lines) + "\n"
-
-          text = set_opt(text, "CONFIG_ZSMALLOC", "y")
-          text = set_opt(text, "CONFIG_ZRAM", "y")
-          if "CONFIG_ZRAM_LZ4_COMPRESS" in (kdir / "drivers/block/zram/Kconfig").read_text(errors="ignore"):
-              text = set_opt(text, "CONFIG_CRYPTO_LZ4", "y")
-              text = set_opt(text, "CONFIG_ZRAM_LZ4_COMPRESS", "y")
-
-          text = set_opt(text, "CONFIG_SECURITY_SELINUX_ALWAYS_PERMISSIVE", "y")
-          for knox in ["CONFIG_TIMA", "CONFIG_TIMA_LKMAUTH", "CONFIG_TIMA_UEVENT", "CONFIG_KAP"]:
-              text = set_opt(text, knox, "n")
-
-          cfg_path.write_text(text)
-          PY
-
-          # --- 3d. Unpack stock.zip system + boot ramdisk ---
-          cd "$WORK/firmware"
-          rm -rf unpacked "$STOCK"
-          mkdir -p unpacked "$STOCK"/{system,ramdisk}
-
-          unzip -o stock.zip -d unpacked
-          for tarf in unpacked/*.tar*; do
-            [ -f "$tarf" ] && tar -xf "$tarf" -C unpacked || true
-          done
-
-          SYS_IMG=$(find unpacked -name "system.img*" | head -n1)
-          [ -n "$SYS_IMG" ] || { echo "ERROR: system.img not found"; exit 1; }
-          if [[ "$SYS_IMG" == *.lz4 ]]; then
-            lz4 -d "$SYS_IMG" unpacked/system.sparse.img
-            SYS_IMG="unpacked/system.sparse.img"
-          fi
-          simg2img "$SYS_IMG" unpacked/system.raw.img
-          7z x -y unpacked/system.raw.img -o"$STOCK/system" >/dev/null
-
-          BOOT_IMG=$(find unpacked -name "boot.img*" | head -n1)
-          if [ -n "$BOOT_IMG" ]; then
-            if [[ "$BOOT_IMG" == *.lz4 ]]; then
-              lz4 -d "$BOOT_IMG" unpacked/boot.raw.img
-              BOOT_IMG="unpacked/boot.raw.img"
-            fi
-            abootimg -x "$BOOT_IMG" unpacked/bootimg.cfg unpacked/zImage unpacked/initrd.img || true
-            if [ -f unpacked/initrd.img ]; then
-              cd "$STOCK/ramdisk"
-              gzip -dc "$WORK/firmware/unpacked/initrd.img" | cpio -idmv 2>/dev/null || true
-            fi
-          fi
-
-          # --- 3e. Synthesize device & vendor trees ---
-          DEV="$LOS/device/samsung/xcover3velte"
-          TWRP="$LOS/device/samsung/xcover3velte-twrp"
-          VEND="$LOS/vendor/samsung/xcover3velte"
-          rm -rf "$DEV" "$VEND"
-          mkdir -p "$DEV"/{rootdir,keylayout,overlay/frameworks/base/core/res/res/values} "$VEND/proprietary"
-
-          cp -r "$TWRP"/* "$DEV/"
-          KDEF=$(basename "$(find "$LOS/kernel/samsung/xcover3velte/arch/arm/configs" -maxdepth 1 -name "*xcover3*" -o -name "*universal3475*" | head -n1)")
-
-          find "$STOCK/ramdisk" -maxdepth 1 \( -name "fstab.*" -o -name "init.samsung*.rc" -o -name "init.universal3475*.rc" -o -name "ueventd.*.rc" \) \
-            -exec cp -v {} "$DEV/rootdir/" \; || true
-
-          cat > "$DEV/AndroidProducts.mk" <<'EOF'
-          PRODUCT_MAKEFILES := \
-              $(LOCAL_DIR)/lineage_xcover3velte.mk
-          EOF
-
-          cat > "$DEV/vendorsetup.sh" <<'EOF'
-          add_lunch_combo lineage_xcover3velte-userdebug
-          add_lunch_combo lineage_xcover3velte-eng
-          EOF
-
-          cat >> "$DEV/BoardConfig.mk" <<EOF
-
-          # --- Auto-generated LineageOS 14.1 overrides ---
-          TARGET_KERNEL_SOURCE := kernel/samsung/xcover3velte
-          TARGET_KERNEL_CONFIG := $KDEF
-          BOARD_CUSTOM_BOOTIMG_MK :=
-          WITH_DEXPREOPT := false
-          TARGET_USES_MKE2FS := true
-          BOARD_SELINUX_ENFORCING := false
-          TARGET_HWCOMPOSER_VERSION := 1.3
-          NUM_FRAMEBUFFER_SURFACE_BUFFERS := 3
-          EOF
-
-          cat > "$DEV/keylayout/gpio-keys.kl" <<'EOF'
-          key 114   VOLUME_DOWN       WAKE
-          key 115   VOLUME_UP         WAKE
-          key 116   POWER             WAKE
-          key 139   APP_SWITCH        VIRTUAL
-          key 158   BACK              VIRTUAL
-          key 172   HOME              WAKE
-          key 217   CAMERA            WAKE
-          EOF
-
-          python3 - "$STOCK/system" "$VEND" <<'PY'
-          import os, shutil, pathlib, sys
-          src = pathlib.Path(sys.argv[1])
-          vend = pathlib.Path(sys.argv[2])
-          prop = vend / "proprietary"
-          keep_dirs = ["vendor", "lib/hw", "lib/egl", "etc/firmware", "etc/wifi", "etc/permissions", "bin"]
-          copied = []
-
-          for rel in keep_dirs:
-              d = src / rel
-              if not d.exists():
-                  continue
-              for root, _, files in os.walk(d):
-                  for f in files:
-                      full = pathlib.Path(root) / f
-                      rpath = full.relative_to(src)
-                      if any(k in str(rpath).lower() for k in ["exynos", "mali", "samsung", "sec", "bcmdhd", "nvram", "s5e", "macloader", "rild", "gps"]):
-                          dest = prop / rpath
-                          dest.parent.mkdir(parents=True, exist_ok=True)
-                          shutil.copy2(full, dest)
-                          copied.append(str(rpath))
-
-          mk = vend / "xcover3velte-vendor.mk"
-          lines = ["PRODUCT_COPY_FILES += \\"]
-          unique = sorted(set(copied))
-          for i, item in enumerate(unique):
-              slash = " \\" if i < len(unique) - 1 else ""
-              lines.append(f"    vendor/samsung/xcover3velte/proprietary/{item}:system/{item}{slash}")
-          mk.write_text("\n".join(lines) + "\n")
-          print(f"Copied {len(unique)} proprietary blobs.")
-          PY
-
-          cat > "$DEV/lineage_xcover3velte.mk" <<'EOF'
-          $(call inherit-product, device/samsung/xcover3velte/cm.mk)
-          $(call inherit-product-if-exists, vendor/samsung/xcover3velte/xcover3velte-vendor.mk)
-
-          PRODUCT_NAME := lineage_xcover3velte
-          PRODUCT_DEVICE := xcover3velte
-          PRODUCT_BRAND := samsung
-          PRODUCT_MODEL := SM-G389F
-          PRODUCT_MANUFACTURER := samsung
-
-          PRODUCT_PROPERTY_OVERRIDES += \
-              ro.config.low_ram=true \
-              ro.config.zram=true \
-              dalvik.vm.heapstartsize=5m \
-              dalvik.vm.heapgrowthlimit=96m \
-              dalvik.vm.heapsize=256m
-
-          PRODUCT_PACKAGES += \
-              GmsCore \
-              GsfProxy \
-              FakeStore \
-              FDroid
-
-          PRODUCT_COPY_FILES += \
-              device/samsung/xcover3velte/keylayout/gpio-keys.kl:system/usr/keylayout/gpio-keys.kl
-
-          $(foreach f,$(wildcard device/samsung/xcover3velte/rootdir/*), \
-              $(eval PRODUCT_COPY_FILES += $(f):root/$(notdir $(f))))
-          EOF
-
-          # --- 3f. Bundle microG + F-Droid prebuilts ---
-          PRE="$LOS/vendor/samsung/xcover3velte/prebuilts"
-          mkdir -p "$PRE"/{GmsCore,GsfProxy,FakeStore,FDroid}
-
-          curl -fsSL "https://github.com/microg/GmsCore/releases/latest/download/com.google.android.gms-240913002.apk" -o "$PRE/GmsCore/GmsCore.apk" || true
-          curl -fsSL "https://github.com/microg/GsfProxy/releases/download/v0.1.0/GsfProxy.apk" -o "$PRE/GsfProxy/GsfProxy.apk" || true
-          curl -fsSL "https://github.com/microg/FakeStore/releases/download/v0.1.0/FakeStore.apk" -o "$PRE/FakeStore/FakeStore.apk" || true
-          curl -fsSL "https://f-droid.org/F-Droid.apk" -o "$PRE/FDroid/FDroid.apk" || true
-
-          cat > "$PRE/Android.mk" <<'EOF'
-          LOCAL_PATH := $(call my-dir)
-          define add_prebuilt_apk
-          include $(CLEAR_VARS)
-          LOCAL_MODULE := $(1)
-          LOCAL_MODULE_TAGS := optional
-          LOCAL_SRC_FILES := $(1)/$(1).apk
-          LOCAL_CERTIFICATE := PRESIGNED
-          LOCAL_MODULE_CLASS := APPS
-          LOCAL_PRIVILEGED_MODULE := $(2)
-          LOCAL_MODULE_SUFFIX := $(COMMON_ANDROID_PACKAGE_SUFFIX)
-          include $(BUILD_PREBUILT)
-          endef
-
-          $(if $(wildcard $(LOCAL_PATH)/GmsCore/GmsCore.apk),$(eval $(call add_prebuilt_apk,GmsCore,true)))
-          $(if $(wildcard $(LOCAL_PATH)/GsfProxy/GsfProxy.apk),$(eval $(call add_prebuilt_apk,GsfProxy,true)))
-          $(if $(wildcard $(LOCAL_PATH)/FakeStore/FakeStore.apk),$(eval $(call add_prebuilt_apk,FakeStore,true)))
-          $(if $(wildcard $(LOCAL_PATH)/FDroid/FDroid.apk),$(eval $(call add_prebuilt_apk,FDroid,false)))
-          EOF
-          echo '$(call inherit-product-if-exists, vendor/samsung/xcover3velte/prebuilts/Android.mk)' >> "$LOS/device/samsung/xcover3velte/lineage_xcover3velte.mk"
-
-          # --- 3g. Compile ROM & TWRP ---
-          cd "$LOS"
-          export ANDROID_JACK_VM_ARGS="-Dfile.encoding=UTF-8 -XX:+TieredCompilation -Xmx4G"
-          set +u
-          source build/envsetup.sh
-          lunch "lineage_${DEVICE}-${BUILD_VARIANT}"
-          set -u
-
-          mka bacon -j"$(nproc)"
-          if [ "$BUILD_TWRP" = "true" ]; then
-            mka recoveryimage -j"$(nproc)" || echo "WARN: recoveryimage target failed"
-          fi
-
-          cp -v "$LOS/out/target/product/$DEVICE"/lineage-*.zip "$WORK/out/artifacts/" || true
-          cp -v "$LOS/out/target/product/$DEVICE"/recovery.img "$WORK/out/artifacts/" || true
-          cd "$WORK/out/artifacts" && md5sum * > checksums.md5 || true
-          SCRIPT
-
-          chmod +x "$WORK/scripts/build_all.sh"
-
           sudo docker run --rm \
-            -v "$WORK:/work" \
-            -e BUILD_VARIANT="${{ inputs.build_variant }}" \
-            -e BUILD_TWRP="${{ inputs.build_twrp }}" \
-            xcover3velte-aosp16:latest /work/scripts/build_all.sh
+            -v "$WORK:/work" -v "$PWD/scripts/xcover3velte:/scripts:ro" \
+            x3-helper bash /scripts/prepare.sh
 
-      # ======================================================================
-      # 4. Upload build artifacts
-      # ======================================================================
-      - name: "4. Upload build artifacts"
+      - name: "4. Compile LineageOS 14.1 (brunch xcover3velte)"
+        env:
+          BUILD_VARIANT: ${{ inputs.build_variant || 'userdebug' }}
+        run: |
+          sudo docker run --rm \
+            -v "$WORK:/work" -v "$PWD/scripts/xcover3velte:/scripts:ro" \
+            -e BUILD_VARIANT \
+            x3-xenial bash /scripts/build_rom.sh
+
+      - name: "5a. Sync TWRP sources"
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.build_twrp }}
+        continue-on-error: true
+        run: |
+          sudo docker run --rm \
+            -v "$WORK:/work" -v "$PWD/scripts/xcover3velte:/scripts:ro" \
+            x3-helper bash /scripts/twrp_sync.sh
+
+      - name: "5b. Build TWRP recovery.img"
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.build_twrp }}
+        continue-on-error: true
+        run: |
+          sudo docker run --rm \
+            -v "$WORK:/work" -v "$PWD/scripts/xcover3velte:/scripts:ro" \
+            x3-xenial bash /scripts/twrp_build.sh
+
+      - name: "6. Checksums"
+        if: ${{ always() }}
+        run: |
+          sudo chown -R "$(id -u):$(id -g)" "$WORK/out" || true
+          cp -f "$WORK"/out/*.log "$WORK/out/artifacts/" 2>/dev/null || true
+          cd "$WORK/out/artifacts"
+          : > MD5SUMS.txt
+          for f in *.zip *.img; do [ -f "$f" ] && md5sum "$f" | tee -a MD5SUMS.txt; done || true
+          ls -la
+
+      - name: "7. Upload build artifacts"
+        if: ${{ always() }}
         uses: actions/upload-artifact@v4
         with:
           name: xcover3velte-lineage14.1-artifacts
-          path: ~/xcover3velte-build/out/artifacts/*
+          path: ${{ env.WORK }}/out/artifacts/*
           if-no-files-found: warn
 
-      # ======================================================================
-      # 5. Shutdown self-hosted runner when finished or failed
-      # ======================================================================
-      - name: "5. Power off runner"
-        if: always() && (inputs.shutdown_after == true || inputs.shutdown_after == '')
+      - name: "8. Power off runner"
+        if: ${{ always() && (github.event_name != 'workflow_dispatch' || inputs.shutdown_after) }}
         run: |
           echo "Build finished (status: ${{ job.status }}). Powering off runner in 1 minute..."
           sudo shutdown -h +1 "GitHub Actions build finished (${{ job.status }})"
