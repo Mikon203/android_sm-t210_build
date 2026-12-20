@@ -58,7 +58,9 @@ env:
 
 jobs:
   build:
-    runs-on: self-hosted
+    # Repo variable XCOVER_RUNNER = label of a GitHub-hosted larger runner (org/enterprise);
+    # falls back to your own self-hosted runner when unset.
+    runs-on: ${{ vars.XCOVER_RUNNER || 'self-hosted' }}
     timeout-minutes: 1440
     steps:
       - uses: actions/checkout@v4
@@ -144,7 +146,7 @@ jobs:
           if-no-files-found: warn
 
       - name: "8. Power off runner"
-        if: ${{ always() && (github.event_name != 'workflow_dispatch' || inputs.shutdown_after) }}
+        if: ${{ always() && runner.environment == 'self-hosted' && (github.event_name != 'workflow_dispatch' || inputs.shutdown_after) }}
         run: |
           echo "Build finished (status: ${{ job.status }}). Powering off runner in 1 minute..."
           sudo shutdown -h +1 "GitHub Actions build finished (${{ job.status }})"
