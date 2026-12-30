@@ -25,6 +25,7 @@ jobs:
               else:
                   assert new and new in t, (f, old)
           edit('pxa-mkbootimg', '16777216', '12582912')
+          edit('pxa-mkbootimg', 'a=ap.parse_args();assert', 'a=ap.parse_args();a.cmdline=a.cmdline.strip();assert')
           a = Path('device-samsung-lt02wifi/APKBUILD')
           if 'pxa-mkbootimg' not in a.read_text():
               edit('APKBUILD', '\tmkbootimg\n', '\tdtc\n\tpython3\n')
@@ -35,6 +36,9 @@ jobs:
           if 'deviceinfo_bootimg_pxa' not in i.read_text():
               edit('deviceinfo', 'deviceinfo_generate_bootimg="true"\n', 'deviceinfo_generate_bootimg="true"\ndeviceinfo_bootimg_pxa="true"\n')
           edit('deviceinfo', 'deviceinfo_flash_sparse="true"', 'deviceinfo_flash_sparse="false"')
+          # 4.19 cannot unpack zstd, the pmOS default
+          if 'deviceinfo_initfs_compression' not in i.read_text():
+              i.write_text(i.read_text() + 'deviceinfo_initfs_compression="gzip:default"\n')
           PY
       - name: pmbootstrap + pmaports
         run: |
