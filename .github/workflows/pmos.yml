@@ -2,7 +2,7 @@ name: Build postmarketOS (lt02wifi)
 on: workflow_dispatch
 jobs:
   build:
-    runs-on: [self-hosted, Linux, X64]
+    runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
@@ -57,7 +57,7 @@ jobs:
           device = samsung-lt02wifi
           ui = console
           work = $HOME/pmbootstrap-work
-          jobs = 2
+          jobs = 4
           CFG
       - name: Build
         run: |
@@ -96,6 +96,3 @@ jobs:
         with:
           name: pmos-lt02wifi
           path: /tmp/postmarketOS-export/*
-      - name: Shut down instance
-        if: always()
-        run: sudo shutdown -h +1
