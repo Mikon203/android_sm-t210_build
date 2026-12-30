@@ -1,67 +1,169 @@
-name: Build postmarketOS (lt02wifi)
-on: workflow_dispatch
-jobs:
-  build:
-    runs-on: [self-hosted, Linux, X64]
-    timeout-minutes: 120
-    steps:
-      - uses: actions/checkout@v4
-      - name: Deps
-        run: sudo apt-get update && sudo apt-get install -y git python3-pip openssl kpartx
-      - name: Pin kernel commit
-        run: |
-          C=$(curl -s https://api.github.com/repos/Mikon203/android_kernel_samsung_lt02wifi_goyawifi/commits/lineage-24.0 | python3 -c 'import sys,json;print(json.load(sys.stdin)["sha"])')
-          sed -i "s/@COMMIT@/$C/" linux-samsung-lt02wifi/APKBUILD
-      - name: pmbootstrap + pmaports
-        run: |
-          rm -rf ~/pmbootstrap
-          git clone --depth 1 https://gitlab.postmarketos.org/postmarketOS/pmbootstrap.git ~/pmbootstrap
-          mkdir -p ~/.local/bin
-          ln -sf ~/pmbootstrap/pmbootstrap.py ~/.local/bin/pmbootstrap
-      - name: Resources (swap, limits)
-        run: |
-          nproc; free -h; df -h /
-          if ! swapon --show | grep -q swapfile; then
-            sudo fallocate -l 8G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile
-          fi
-          free -h
-      - name: Config
-        run: |
-          mkdir -p ~/.config
-          cat > ~/.config/pmbootstrap_v3.cfg <<CFG
-          [pmbootstrap]
-          device = samsung-lt02wifi
-          ui = console
-          work = $HOME/pmbootstrap-work
-          jobs = 2
-          CFG
-      - name: Build
-        run: |
-          export PATH=$HOME/.local/bin:$PATH
-          pmbootstrap shutdown
-          mount_targets=$(findmnt -rn -o TARGET | awk -v root="$HOME/pmbootstrap-work" '$0 == root || index($0, root "/") == 1')
-          if [ -n "$mount_targets" ]; then
-            echo "pmbootstrap mounts remain; refusing to remove the work directory:" >&2
-            printf '%s\n' "$mount_targets" >&2
-            exit 1
-          fi
-          sudo rm -rf "$HOME/pmbootstrap-work"
-          mkdir -p $HOME/pmbootstrap-work
-          A=$HOME/.local/var/pmbootstrap/cache_git/pmaports
-          rm -rf $A
-          mkdir -p $(dirname $A)
-          git clone --depth 1 https://gitlab.nura.eco/nura/pmaports.git $A
-          mkdir -p $A/device/testing
-          cp -r $GITHUB_WORKSPACE/device-samsung-lt02wifi $GITHUB_WORKSPACE/linux-samsung-lt02wifi $A/device/testing/
-          yes '' | pmbootstrap --details-to-stdout init || true
-          pmbootstrap --details-to-stdout checksum linux-samsung-lt02wifi device-samsung-lt02wifi
-          pmbootstrap --details-to-stdout build linux-samsung-lt02wifi device-samsung-lt02wifi
-          pmbootstrap --details-to-stdout install --no-sshd --password ci-build-only
-          pmbootstrap export
-      - uses: actions/upload-artifact@v4
-        with:
-          name: pmos-lt02wifi
-          path: /tmp/postmarketOS-export/*
-      - name: Shut down instance
-        if: always()
-        run: sudo shutdown -h +1
+diff --git a/.github/workflows/pmos.yml b/.github/workflows/pmos.yml
+index 8398e29..06d3e7b 100644
+--- a/.github/workflows/pmos.yml
++++ b/.github/workflows/pmos.yml
+@@ -58,6 +58,16 @@ jobs:
+           pmbootstrap --details-to-stdout build linux-samsung-lt02wifi device-samsung-lt02wifi
+           pmbootstrap --details-to-stdout install --no-sshd --password ci-build-only
+           pmbootstrap export
++          python3 - <<'PY'
++          import os
++          p = '/tmp/postmarketOS-export/boot.img'
++          size = os.path.getsize(p)
++          with open(p, 'rb') as f:
++              name = f.read(56)[48:56]
++          print(size, name)
++          assert name == b'lt02wifi', 'boot.img was not made by the lt02wifi packer'
++          assert size <= 12582912, 'boot.img is over 12 MiB'
++          PY
+       - uses: actions/upload-artifact@v4
+         with:
+           name: pmos-lt02wifi
+diff --git a/device-samsung-lt02wifi/APKBUILD b/device-samsung-lt02wifi/APKBUILD
+index a40027c..b62a518 100644
+--- a/device-samsung-lt02wifi/APKBUILD
++++ b/device-samsung-lt02wifi/APKBUILD
+@@ -3,7 +3,7 @@ maintainer="Mikon <mikotopro11@gmail.com>"
+ pkgname=device-samsung-lt02wifi
+ pkgdesc="Samsung Galaxy Tab 3 7.0 Wi-Fi (SM-T210)"
+ pkgver=1
+-pkgrel=0
++pkgrel=1
+ url="https://postmarketos.org"
+ license="MIT"
+ arch="armv7"
+@@ -11,13 +11,13 @@ options="!check !archcheck"
+ depends="
+ 	linux-firmware-mrvl
+ 	linux-samsung-lt02wifi
+-	mkbootimg
++	dtc
++	python3
+ 	postmarketos-base
+-	postmarketos-mkinitfs-hook-debug-shell
+ 	postmarketos-mkinitfs-hook-verbose-initfs
+ "
+ makedepends="devicepkg-dev"
+-source="deviceinfo"
++source="deviceinfo pxa-mkbootimg"
+ 
+ build() {
+ 	devicepkg_build $startdir $pkgname
+@@ -25,6 +25,7 @@ build() {
+ 
+ package() {
+ 	devicepkg_package $startdir $pkgname
++	install -Dm755 "$srcdir"/pxa-mkbootimg "$pkgdir"/usr/bin/pxa-mkbootimg
+ }
+ 
+ sha512sums="
+diff --git a/device-samsung-lt02wifi/deviceinfo b/device-samsung-lt02wifi/deviceinfo
+index 94a7e00..79517bb 100644
+--- a/device-samsung-lt02wifi/deviceinfo
++++ b/device-samsung-lt02wifi/deviceinfo
+@@ -17,6 +17,7 @@ deviceinfo_screen_height="1024"
+ # Bootloader related (kernel image already has the DTB appended)
+ deviceinfo_flash_method="heimdall-bootimg"
+ deviceinfo_generate_bootimg="true"
++deviceinfo_bootimg_pxa="true"
+ 
+ # Keep the boot image small enough for the device kernel partition.
+ deviceinfo_create_initfs_extra="true"
+@@ -26,7 +27,7 @@ deviceinfo_flash_offset_ramdisk="0x01000000"
+ deviceinfo_flash_offset_second="0x00f00000"
+ deviceinfo_flash_offset_tags="0x00000100"
+ deviceinfo_flash_pagesize="2048"
+-deviceinfo_flash_sparse="true"
++deviceinfo_flash_sparse="false"
+ 
+ # Debug: keep initramfs output on screen, do not reboot on panic
+ deviceinfo_kernel_cmdline="console=tty0 panic=0 PMOS_NO_OUTPUT_REDIRECT"
+diff --git a/device-samsung-lt02wifi/pxa-mkbootimg b/device-samsung-lt02wifi/pxa-mkbootimg
+new file mode 100644
+index 0000000..5fe85a9
+--- /dev/null
++++ b/device-samsung-lt02wifi/pxa-mkbootimg
+@@ -0,0 +1,83 @@
++#!/usr/bin/env python3
++# SPDX-License-Identifier: GPL-3.0-or-later
++"""SM-T210 (lt02wifi) image packer, derived from the SM-T110 one, compatible with boot-deploy's pxa-mkbootimg CLI.
++
++Samsung ignores boot.img cmdline and supplies a fixed low initrd address.
++Carry the distro command line and initramfs through standard DT /chosen
++properties instead. The initramfs occupies unused tail space inside the
++appended FDT's total size, so the ARM decompressor skips it when placing its
++workspace. The kernel itself contains no rootfs or forced command line.
++"""
++from pathlib import Path
++import argparse,gzip,hashlib,json,struct,subprocess,tempfile
++
++def empty_cpio():
++ name=b'TRAILER!!!\0';fields=[0,0,0,0,1,0,0,0,0,0,0,len(name),0]
++ blob=b'070701'+''.join(f'{v:08x}' for v in fields).encode()+name
++ return gzip.compress(blob+bytes((-len(blob))%512),mtime=0)
++
++def make_payload(kernel,dtb,ramdisk,cmdline,load,fdt_tail_ramdisk=False):
++ assert struct.unpack_from('<I',kernel,36)[0]==0x016f2818,'not an ARM zImage'
++ assert dtb[:4]==bytes.fromhex('d00dfeed'),'missing appended DTB'
++ assert struct.unpack_from('>I',dtb,4)[0]==len(dtb),'unexpected DTB length'
++ assert ramdisk and len(cmdline.encode())<1024,'empty initramfs or oversized ARM command line'
++ assert not any(v.startswith('initrd=') for v in cmdline.split()),'use DT initrd properties, not fixed initrd= arguments'
++ with tempfile.TemporaryDirectory(prefix='lt02wifi-boot-') as tmp:
++  path=Path(tmp)/'board.dtb';path.write_bytes(dtb)
++  compatible=subprocess.check_output(['fdtget',str(path),'/','compatible']).decode().split()
++  assert 'samsung,lt02wifi' in compatible,'image packer is only for the SM-T210'
++  subprocess.run(['fdtput','-p','-t','s',str(path),'/chosen','bootargs',cmdline],check=True)
++  if not fdt_tail_ramdisk:
++   dtb_bytes=path.read_bytes()
++   assert subprocess.check_output(['fdtget',str(path),'/chosen','bootargs']).decode().strip()==cmdline
++   return kernel+dtb_bytes,{'initrd_bytes':len(ramdisk),'fdt_bytes':len(dtb_bytes),'layout':'zImage + appended DTB (/chosen/bootargs) + standard Android ramdisk slot'}
++  subprocess.run(['fdtput','-p','-t','x',str(path),'/chosen','samsung,lt02wifi-initrd-size',f'{len(ramdisk):x}'],check=True)
++  for prop in ['linux,initrd-start','linux,initrd-end']:
++   subprocess.run(['fdtput','-p','-t','x',str(path),'/chosen',prop,'0'],check=True)
++  size=path.stat().st_size;gap=4096;start=load+len(kernel)+size+gap;end=start+len(ramdisk)
++  assert end<0x17000000,'payload reaches the reserved framebuffer region'
++  for prop,value in [('linux,initrd-start',start),('linux,initrd-end',end)]:
++   subprocess.run(['fdtput','-t','x',str(path),'/chosen',prop,f'{value:x}'],check=True)
++  dtb=bytearray(path.read_bytes());assert len(dtb)==size
++  # Account for the initramfs as trailing FDT free space, not DT structure.
++  struct.pack_into('>I',dtb,4,len(dtb)+gap+len(ramdisk))
++  combined=bytes(dtb)+bytes(gap)+ramdisk;path.write_bytes(combined)
++  assert subprocess.check_output(['fdtget',str(path),'/chosen','bootargs']).decode().strip()==cmdline
++ return kernel+combined,{'initrd_start':hex(start),'initrd_end':hex(end),'initrd_bytes':len(ramdisk),'fdt_bytes':len(combined),'layout':'zImage + FDT with external initramfs in trailing free space'}
++
++def main():
++ ap=argparse.ArgumentParser(description=__doc__)
++ ap.add_argument('--kernel',type=Path,required=True)
++ ap.add_argument('--dtb',type=Path)
++ ap.add_argument('--ramdisk',type=Path,required=True)
++ ap.add_argument('--cmdline',default='')
++ ap.add_argument('-o','--output',type=Path,required=True)
++ for name,default in [('base',0x10000000),('kernel_offset',0x8000),('ramdisk_offset',0x1000000),('second_offset',0xf00000),('tags_offset',0x100),('pagesize',2048),('header_version',0)]:
++  ap.add_argument('--'+name,type=lambda x:int(x,0),default=default)
++ ap.add_argument('--pad-to-partition',action='store_true')
++ ap.add_argument('--fdt-tail-ramdisk',action='store_true',help='embed initramfs in FDT tail instead of standard boot.img ramdisk slot')
++ a=ap.parse_args();assert a.header_version==0 and a.pagesize==2048
++ assert a.base==0x10000000 and a.kernel_offset==0x8000,'unverified load address'
++ k=a.kernel.read_bytes()
++ if a.dtb:dt=a.dtb.read_bytes()
++ else:
++  size=struct.unpack_from('<I',k,44)[0]-struct.unpack_from('<I',k,40)[0]
++  assert 0<size<len(k),'input must be zImage with one appended DTB'
++  k,dt=k[:size],k[size:]
++ ramdisk_bytes=a.ramdisk.read_bytes()
++ payload,metadata=make_payload(k,dt,ramdisk_bytes,a.cmdline,a.base+a.kernel_offset,fdt_tail_ramdisk=a.fdt_tail_ramdisk)
++ rd=empty_cpio() if a.fdt_tail_ramdisk else ramdisk_bytes
++ h=bytearray(a.pagesize);h[:8]=b'ANDROID!'
++ struct.pack_into('<10I',h,8,len(payload),a.base+a.kernel_offset,len(rd),a.base+a.ramdisk_offset,0,a.base+a.second_offset,a.base+a.tags_offset,a.pagesize,0,0)
++ h[48:56]=b'lt02wifi';cl=a.cmdline.encode();h[64:64+min(len(cl),512)]=cl[:512]
++ if len(cl)>512:h[608:608+len(cl)-512]=cl[512:]
++ digest=hashlib.sha1()
++ for blob in [payload,rd,b'']:digest.update(blob);digest.update(struct.pack('<I',len(blob)))
++ h[576:596]=digest.digest()
++ pad=lambda blob:blob+bytes((-len(blob))%a.pagesize)
++ image=bytes(h)+pad(payload)+pad(rd);assert len(image)<=12582912,'KERNEL partition limit exceeded; use split initramfs'
++ if a.pad_to_partition:image+=bytes(12582912-len(image))
++ a.output.write_bytes(image)
++ metadata.update({'bytes':len(image),'sha256':hashlib.sha256(image).hexdigest(),'cmdline':a.cmdline})
++ print(json.dumps(metadata,indent=2))
++if __name__=='__main__':main()
